@@ -398,7 +398,7 @@ test('/online shows only active players, grouped once, with levels and durations
     b:{name:'B',level:120,since:5400000},a:{name:'A',level:88,since:0},c:{name:'C',level:null}
   }};
   assert.deepEqual([...f.api.onlinePages_(cfg,s)],[
-    '[HUNTED] • 1 online\nA — Level 88 • ~1h 30m\n\n[BOTTERS] • 1 online\nB — Level 120 • under 1m'
+    '[HUNTED] • 1 online\nA — Level 88 • ~1h 30m\nNet session XP: unavailable\n\n[BOTTERS] • 1 online\nB — Level 120 • under 1m\nNet session XP: unavailable'
   ]);
   s.players.a.level=null;
   assert.match(f.api.onlinePages_(cfg,s)[0],/^\[BOTTERS\]/);
@@ -417,7 +417,8 @@ test('/online respects group, bot address, freshness, deduplication and simultan
   assert.match(f.sent[0].text,/Test Knight — Level 55 • under 1m/);
   add('/online');add('/online');add('/hunted');f.run(55);f.run(55);
   assert.equal(f.sent.length,3);
-  assert.doesNotMatch(f.sent[1].text,/XP|login/);
+  assert.match(f.sent[1].text,/Net session XP: ±/);
+  assert.doesNotMatch(f.sent[1].text,/7d XP|login/);
   assert.match(f.sent[2].text,/7d XP/);
 });
 
@@ -428,4 +429,32 @@ test('long online lists repeat headings and keep all rows',()=>{
   assert.ok(pages.length>1);
   assert.ok(pages.every(t=>t.startsWith('[HUNTED] • 100 online') && t.length<=3500));
   assert.equal(pages.join('\n').match(/ — Level /g).length,100);
+});
+
+test('/online compares the active login baseline with fresh rankings, never daily totals',()=>{
+  const f=sessionFixture();
+  f.store.setProperty('BOTTERS','Test Knight');
+  f.step(0,0);f.step(5,50,1000,5);
+  const report=(minute,xp,age)=>{
+    f.updates.push({update_id:f.updates.length+1,message:{text:'/online',chat:{id:-42},date:Date.now()/1000}});
+    f.step(minute,50,xp,age);
+    return f.sent.at(-1).text;
+  };
+  assert.match(report(10,1000,10),/Net session XP: awaiting ranking update/);
+  assert.match(report(20,4500,2),/^\[BOTTERS\].*Net session XP: \+3,500 \(estimate\)/s);
+  assert.match(report(30,900,0),/Net session XP: -100 \(estimate\)/);
+  f.step(35,0,900);f.step(40,50,1200);
+  assert.match(report(50,1500,0),/Net session XP: \+300 \(estimate\)/);
+});
+test('/online labels observed-only ranges and skips ranking calls without active baselines',()=>{
+  const f=fixture();
+  let calls=0;
+  f.api.UrlFetchApp.fetchAll=()=>{calls++;return []};
+  const s={time:600000,players:{
+    a:{name:'A',level:102,since:0,session:{startLevel:100,partial:true}},
+    b:{name:'B',level:null,session:{base:{value:100}}}
+  }};
+  const pages=f.api.onlinePages_({botters:new Set()},s);
+  assert.match(pages[0],/observed only\)\nNet session XP: \+495,101 to \+1,485,399 \(level bounds\)/);
+  assert.equal(calls,0);
 });

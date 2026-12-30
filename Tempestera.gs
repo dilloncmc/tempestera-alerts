@@ -212,15 +212,20 @@ function sessionTotals_(state, keys) {
   return values;
 }
 
-function logoutText_(session, total, final) {
-  const minutes = Math.max(0, Math.round((session.end-session.start)/60000));
-  const duration = minutes ? Math.floor(minutes/60)+'h '+minutes%60+'m' : 'under 1m';
+function sessionXp_(session,total,final) {
   let xp = levelRange_(session.startLevel,session.endLevel);
   if (session.base && total && total.when>session.base.when && total.when>=session.start) {
     const diff = total.value-session.base.value;
     xp = diff===0 && !final ? 'awaiting ranking update' :
       (diff>0?'+':'')+diff.toLocaleString('en-US')+' (estimate)';
   } else if (session.base && !final) xp = 'awaiting ranking update';
+  return xp;
+}
+
+function logoutText_(session, total, final) {
+  const minutes = Math.max(0, Math.round((session.end-session.start)/60000));
+  const duration = minutes ? Math.floor(minutes/60)+'h '+minutes%60+'m' : 'under 1m';
+  const xp = sessionXp_(session,total,final);
   return (session.tag || '[HUNTED] ')+'"'+session.name+'" has just logged out!\nOnline: ~'+duration+
     (session.partial?' (observed only)':'')+'\nNet session XP: '+xp;
 }
@@ -476,6 +481,9 @@ function playerGroups_(cfg,s) {
 }
 
 function onlinePages_(cfg,s) {
+  // Only an active session with a ranking baseline can use a fresh total.
+  const keys = Object.keys(s.players).filter(k=>s.players[k].level && s.players[k].session?.base);
+  const totals = sessionTotals_(s,keys);
   const pages = [];
   let text = '';
   for (const [tag,players] of playerGroups_(cfg,s)) {
@@ -486,7 +494,10 @@ function onlinePages_(cfg,s) {
     for (const p of online) {
       const mins = Math.max(0,Math.floor((s.time-p.since)/60000));
       const duration = mins ? '~'+Math.floor(mins/60)+'h '+mins%60+'m' : 'under 1m';
-      const line = '\n'+p.name+' — Level '+p.level+' • '+duration;
+      const session = {...p.session,endLevel:p.level};
+      const xp = sessionXp_(session,totals.get(keyOf(p.name)),false);
+      const line = '\n'+p.name+' — Level '+p.level+' • '+duration+
+        (session.partial?' (observed only)':'')+'\nNet session XP: '+xp;
       if (text.length+heading.length+line.length>3500) {
         pages.push(text);
         text = '';
@@ -504,7 +515,15 @@ function testOnlineReport() {
   const cfg=config_(), s=load_(cfg.store);
   if (s.group!==cfg.group || !s.players) throw Error('Run checkTempestera first');
   const pages=onlinePages_(cfg,s);
-  const lines=pages.join('\n').split('\n').filter(line=>line.includes(' — Level '));
+  const rows=pages.join('\n').split('\n');
+  const lines=rows.filter(line=>line.includes(' — Level '));
+  if (rows.filter(line=>line.startsWith('Net session XP: ')).length!==lines.length)
+    throw Error('Missing session XP');
+  const sample=onlinePages_({botters:new Set()},{time:600000,players:{
+    sample:{name:'Sample',level:102,since:0,session:{startLevel:100}}
+  }});
+  if (!sample[0].includes('Net session XP: +495,101 to +1,485,399 (level bounds)'))
+    throw Error('Session XP fallback failed');
   const online=Object.values(s.players).filter(p=>p.level);
   if (pages.some(page=>page.length>3500) || lines.length!==online.length ||
       online.some(p=>!lines.some(line=>line.startsWith(p.name+' — Level '+p.level+' • '))))

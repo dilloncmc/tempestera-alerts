@@ -79,7 +79,11 @@ Google Apps Script also sends death alerts for tracked characters, with the leve
 
 Send **/online** or **/online@YourBotUsername** in the configured group
 for a compact Apps Script report. It lists only online characters under
-[HUNTED] and [BOTTERS], with level and time since first observed online.
+[HUNTED] and [BOTTERS], with level, observed duration and net session XP.
+The bot compares the login ranking with the latest available ranking on request.
+Cached rankings can lag, so estimates can include losses or show a pending update.
+Without a baseline it shows the possible range from observed levels when available.
+Daily XP totals are excluded. Sessions already underway show only the observed portion.
 The bot replies on the next successful poll. If nobody is online, it says so.
 Run testOnlineReport in the editor to check without posting.
 

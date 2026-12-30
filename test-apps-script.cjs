@@ -699,30 +699,31 @@ function soundFixture(){
   const f=fixture();
   f.api.HtmlService={createHtmlOutput:html=>({setTitle:()=>({addMetaTag:()=>html})})};
   const client=f.api.doGet().split('<script>')[1].split('function make(')[0];
-  let observe,visibility,options;
-  const elements={},plays=[];
-  const player={volume:0,unMute(){this.unmuted=true},setVolume(v){this.volume=v},
-    loadVideoById(id,start){plays.push([id,start,this.volume,this.unmuted])},pauseVideo(){}};
-  const context={document:{hidden:false,getElementById:id=>elements[id]??={},
-    addEventListener:(type,cb)=>{visibility=cb},createElement:()=>({}),head:{append(){}}},
-    IntersectionObserver:class {constructor(cb){observe=cb} observe(){}},
-    YT:{Player:class {constructor(id,opts){options=opts;return player}}},setTimeout(){},refresh(){}};
+  const elements={},plays=[],saved={};
+  let cancelled=0;
+  const context={document:{getElementById:id=>elements[id]??={setAttribute(){}},addEventListener(){}},
+    window:{speechSynthesis:{speak:u=>plays.push(u),cancel:()=>cancelled++},SpeechSynthesisUtterance:class {
+      constructor(text){this.text=text}
+    }},localStorage:{getItem:k=>saved[k],setItem:(k,v)=>saved[k]=v}};
   vm.runInNewContext(client,context);
-  context.onYouTubeIframeAPIReady();options.events.onReady({target:player});observe([{intersectionRatio:1}]);
-  return {plays,elements,events:options.events,feed:(time,logins)=>context.noteLogins({time,logins}),
-    hidden:value=>{context.document.hidden=value;visibility()},done:()=>options.events.onStateChange({data:0})};
+  return {plays,toggle:elements.muteSound,saved,cancelled:()=>cancelled,
+    feed:(time,logins)=>context.noteLogins({time,logins}),done:()=>plays.at(-1).onend()};
 }
-test('login sound skips baseline and duplicate snapshots and queues simultaneous logins at 100%',()=>{
+test('voice alerts skip old logins and queue simultaneous events at full volume',()=>{
   const f=soundFixture();f.feed(5,[5]);f.feed(10,[5]);assert.equal(f.plays.length,0);
   f.feed(20,[5,20,20]);f.feed(20,[5,20,20]);f.feed(15,[15]);
-  assert.deepEqual(f.plays,[['xjjdbsIjWgg',0,100,true]]);
+  assert.equal(f.plays.length,1);assert.equal(f.plays[0].volume,1);
+  assert.equal(f.plays[0].text,"Let's get it!");
   f.done();f.done();assert.equal(f.plays.length,2);
 });
-test('login sound waits for visibility and lets a visitor retry blocked playback or mute',()=>{
-  const f=soundFixture();f.feed(5,[]);f.hidden(true);f.feed(10,[10]);
-  assert.equal(f.plays.length,0);f.hidden(false);assert.equal(f.plays.length,1);
-  f.events.onAutoplayBlocked();f.elements.testSound.onclick();assert.equal(f.plays.length,2);
-  f.done();f.elements.muteSound.onclick();f.feed(20,[10,20]);assert.equal(f.plays.length,2);
+test('one mute button cancels current and pending alerts and skips muted events',()=>{
+  const f=soundFixture();f.feed(5,[]);f.feed(10,[10,10]);
+  assert.equal(f.toggle.textContent,'Mute alerts');
+  f.toggle.onclick();f.done();f.feed(20,[20]);
+  assert.equal(f.plays.length,1);assert.equal(f.cancelled(),1);
+  assert.equal(f.saved['tempestera-muted'],'1');assert.equal(f.toggle.textContent,'Unmute alerts');
+  f.toggle.onclick();f.feed(30,[20]);assert.equal(f.plays.length,1);
+  f.feed(40,[40]);assert.equal(f.plays.length,2);assert.equal(f.toggle.textContent,'Mute alerts');
 });
 test('dashboard sound feed contains transition times without per-character histories',()=>{
   const f=fixture();f.run(0);f.run(60);f.run(60);
@@ -735,5 +736,6 @@ test('web release includes sound and excludes bot entry points',()=>{
   const code=require('./build-dashboard.cjs');
   const ctx={};vm.runInNewContext(code,ctx);
   assert.deepEqual(Object.keys(ctx).filter(k=>!k.endsWith('_')).sort(),['dashboardData','doGet']);
-  assert.ok(code.includes('xjjdbsIjWgg'));
+  assert.ok(code.includes('id="muteSound"'));
+  assert.doesNotMatch(code,/youtube|ytLogin|testSound|soundBox|<iframe/i);
 });

@@ -179,12 +179,12 @@ output of `node build-dashboard.cjs` to the public web app. Keep the full
 monitor in the editor for scheduled runs. The dashboard checks saved data
 every minute while visible. The monitor still polls TibiaData every five minutes.
 
-The visible YouTube player plays Let’s Get It at 100% player volume once per
-newly observed login on either list. The initial snapshot is silent. Click
-**Test sound** to allow sound in browsers that block automatic playback.
-Keep the tab and player visible. On return the panel checks for missed events
-from the last day, up to ten retained logins per character. Mute applies
-to the current page. YouTube availability and device volume still apply.
+The header has one Mute alerts / Unmute alerts button. The browser speaks
+“Let’s get it!” at full speech volume for each newly observed login. A short
+chime is used if speech fails and Web Audio is available. There is no video
+player. The first snapshot stays silent. Mute cancels queued alerts and is
+remembered when browser storage permits. Browsers may require interaction
+for audio and may suspend background tabs.
 
 ### Telegram commands
 

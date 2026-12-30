@@ -1,5 +1,5 @@
 /** Private Google Apps Script project. Configure Script Properties first. */
-const API = 'https://api.tibiadata.com/v4/';
+const API = 'https://api.tibiadata.com/v5/';
 const DAY = 86400000;
 const utc = t => new Date(t).toISOString().slice(0,16).replace('T',' ');
 const keyOf = name => name.trim().toLowerCase();
@@ -182,20 +182,75 @@ function gains_(p,s) {
   }).join(' • ');
 }
 
+// The death record holds the level before any death penalty. Assists are separate.
+function deathText_(name,d) {
+  const names = [];
+  for (const k of Array.isArray(d.killers) ? d.killers : []) {
+    if (!k || typeof k.name !== 'string' || !k.name.trim()) continue;
+    const summon = typeof k.summon === 'string' ? k.summon.trim() : '';
+    names.push(k.name.trim() + (summon ? ' (summon: '+summon+')' : ''));
+  }
+  const reason = typeof d.reason === 'string' && d.reason.trim() ? d.reason.trim() : 'Killer unknown.';
+  const detail = names.length ? 'Killed by '+[...new Set(names)].join(', ')+'.' : reason;
+  return ('"'+name+'" died at level '+d.level+'. '+detail).slice(0,4000);
+}
+
+function readDeaths_(s,k,data,now) {
+  const p = s.players[k], c = data.character;
+  if (c.world!=='Tempestera' || keyOf(c.name)!==k) return false;
+  const last = Date.parse(c.last_login);
+  if (Number.isFinite(last)) p.lastLogin = last;
+  if (data.deaths != null && !Array.isArray(data.deaths)) return false;
+  const seen = new Set(p.deathSeen);
+  const rows = (data.deaths || []).filter(d=>d && Number.isSafeInteger(d.level) && d.level>0)
+    .map(d=>({d,t:Date.parse(d.time)})).filter(r=>r.t>p.deathStart && r.t<=now)
+    .sort((a,b)=>a.t-b.t);
+  for (const {d,t} of rows) {
+    if (seen.has(t)) continue;
+    seen.add(t);
+    s.queue.push({key:k,text:deathText_(c.name,d)});
+  }
+  p.deathSeen = [...seen];
+  return true;
+}
+
+function checkDeaths_(s,old) {
+  const now = Date.now(), keys = Object.keys(s.players);
+  if (!keys.length) return;
+  for (const k of keys) {
+    const p = s.players[k], prev = old.players && old.players[k];
+    // Start at enrollment even if the first API request fails.
+    p.deathStart = Math.max(prev?.deathStart || now, now-31*DAY);
+    p.deathSeen = (prev?.deathSeen || []).filter(t=>t>p.deathStart);
+    p.lastLogin = prev?.lastLogin || null;
+  }
+  const start = (old.deathCursor || 0) % keys.length;
+  const batch = keys.slice(start).concat(keys.slice(0,start)).slice(0,48);
+  s.deathCursor = (start+batch.length)%keys.length;
+  let ok = 0;
+  try {
+    const replies = UrlFetchApp.fetchAll(batch.map(k=>({
+      url:API+'character/'+encodeURIComponent(s.players[k].name),
+      muteHttpExceptions:true,followRedirects:false
+    })));
+    replies.forEach((r,i)=>{
+      try {
+        if (r.getResponseCode()===200 &&
+            readDeaths_(s,batch[i],JSON.parse(r.getContentText()).character,Date.now())) ok++;
+      } catch (_) { /* Isolate a malformed character response. */ }
+    });
+  } catch (_) { /* A network failure must not stop unrelated alerts. */ }
+  console.log('Character checks passed: '+ok+'/'+batch.length+'. Death alerts queued: '+
+    s.queue.filter(a=>a.text.includes(' died at level ')).length+'.');
+}
+
 function report_(cfg,s) {
   const header = 'Tempestera • Hunted • '+utc(s.time)+' UTC';
-  let text = header, failures = 0;
+  let text = header;
   if (!Object.keys(s.players).length) text += '\nNo characters on the watchlist yet.';
-  const deadline = Date.now()+45000;
   function send() { tg_(cfg,'sendMessage',{chat_id:cfg.group,text}); }
   for (const p of Object.values(s.players)) {
-    let last = null;
-    if (failures < 3 && Date.now()<deadline) {
-      try {
-        const c = fetch_(API+'character/'+encodeURIComponent(p.name)).character.character;
-        if (c.world==='Tempestera' && keyOf(c.name)===keyOf(p.name)) last = Date.parse(c.last_login);
-      } catch (_) { failures++; }
-    }
+    const last = p.lastLogin;
     const mins = Math.floor((s.time-p.since)/60000);
     let block = '\n\n'+p.name+' — '+(p.level?'online ~'+Math.floor(mins/60)+'h '+mins%60+'m':'offline');
     block += '\n'+gains_(p,s);
@@ -229,6 +284,7 @@ function run_(manual) {
     for (const k of cfg.names) if (!s.players[k].level) s.players[k].name = cfg.labels.get(k);
     for (const p of Object.values(s.players))
       for (const d of Object.keys(p.xp)) if (Number(d)<s.day-30) delete p.xp[d];
+    checkDeaths_(s,old);
     try { xpStep_(s); } catch (_) { console.warn('Will retry XP scan next run'); }
     save_(cfg.store,s);
     for (let i=0; i<10 && s.queue.length; i++) {
@@ -362,4 +418,19 @@ function testGuildAlerts() {
     throw Error('Guild baseline not synchronized');
   console.log('Join, leave and duplicate tests passed. Saved roster: '+saved.roster.members.length+
     '. Pending guild notices: '+saved.queue.filter(a=>a.guild).length+'. No messages sent.');
+}
+
+
+function testDeathAlerts() {
+  const s = {players:{sample:{deathStart:1000,deathSeen:[]}},queue:[]};
+  const data = {character:{name:'Sample',world:'Tempestera'},deaths:[
+    {time:new Date(500).toISOString(),level:70,killers:[{name:'Old'}]},
+    {time:new Date(2000).toISOString(),level:72,killers:[{name:'Knight'},{name:'dragon'}]}]};
+  readDeaths_(s,'sample',data,3000);
+  readDeaths_(s,'sample',data,3000);
+  if (s.queue.length!==1 || s.queue[0].text!=='"Sample" died at level 72. Killed by Knight, dragon.')
+    throw Error('Death message or deduplication failed');
+  const state = load_(config_().store);
+  const count = Object.values(state.players).filter(p=>p.deathStart).length;
+  console.log('Level, killers, history and duplicate tests passed. Death monitoring initialized for '+count+' players. No messages sent.');
 }

@@ -168,3 +168,54 @@ test('roster changes during world outage are queued in order',()=>{
   feed(['One']);f.run(0);f.run(0);
   assert.deepEqual(f.sent.map(m=>m.text),['"Two" has joined Example!', '"Two" has left Example!']);
 });
+
+const epoch = Date.now()-60000;
+function deathFixture(){
+  const f=fixture();
+  let rows=[];
+  f.api.UrlFetchApp.fetchAll = requests=>requests.map(req=>{
+    const name = decodeURIComponent(req.url.split('/').pop());
+    return {getResponseCode:()=>rows===null?502:200,
+      getContentText:()=>JSON.stringify({character:{character:{name,world:'Tempestera'},deaths:rows}})};
+  });
+  f.feed=value=>{rows=value;};
+  f.baseline=()=>{
+    const state=f.api.load_(f.store);
+    state.players['test knight'].deathStart=epoch+1000;
+    f.api.save_(f.store,state);
+  };
+  return f;
+}
+
+test('silent enrollment, event level, multiple killers, no assists or repeats',()=>{
+  const f=deathFixture();
+  const death={level:81,time:new Date(epoch+2000).toISOString(),
+    killers:[{name:'a dragon'},{name:'Mage',summon:'demon'},{name:'a dragon'}],
+    assists:[{name:'Healer'}]};
+  f.feed([death]);f.run(79);assert.equal(f.sent.length,0);
+  f.baseline();f.feed(null);f.run(79);
+  f.feed([death]);f.run(79);f.run(79);
+  assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" died at level 81. Killed by a dragon, Mage (summon: demon).']);
+  assert.equal(f.sent[0].chat_id,'-42');
+});
+
+test('late, unordered and malformed events, with offline and reason fallback',()=>{
+  const f=deathFixture();
+  f.run(0);f.baseline();
+  const event=t=>({level:65,time:new Date(epoch+t).toISOString(),reason:'Death '+t});
+  f.feed([event(5000),null,event(3000),{level:3,time:'bad'}]);f.run(0);
+  f.feed([event(3000),event(5000),event(4000)]);f.run(0);
+  assert.deepEqual(f.sent.map(m=>m.text.split('Death ')[1]),['3000','5000','4000']);
+});
+
+test('mismatched characters ignored and failed death delivery retries once',()=>{
+  const f=deathFixture();
+  f.run(0);f.baseline();
+  const s=f.api.load_(f.store), k='test knight';
+  assert.equal(f.api.readDeaths_(s,k,{character:{name:'Wrong',world:'Tempestera'}},3000),false);
+  assert.equal(f.api.readDeaths_(s,k,{character:{name:'Test Knight',world:'Wrong'}},3000),false);
+  f.feed([{time:new Date(epoch+2000).toISOString(),level:21,killers:[{name:'rat'}]}]);
+  const tg=f.api.tg_;f.api.tg_=()=>{throw Error('network')};
+  assert.throws(()=>f.run(0));f.api.tg_=tg;f.run(0);f.run(0);
+  assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" died at level 21. Killed by rat.']);
+});

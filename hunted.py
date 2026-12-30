@@ -48,7 +48,7 @@ def commands(token, group, offset):
 
 def last_login(name):
     try:
-        url = "https://api.tibiadata.com/v4/character/" + quote(name, safe="")
+        url = "https://api.tibiadata.com/v5/character/" + quote(name, safe="")
         with urlopen(url, timeout=4) as response:
             char = json.load(response)["character"]["character"]
         if char["world"] == "Tempestera" and char["name"].casefold() == name.casefold():

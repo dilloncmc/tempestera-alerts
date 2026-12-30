@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent
 CONFIG = ROOT / "config.json"
 WATCH = ROOT / "watchlist.txt"
 STATE = ROOT / "state.json"
-WORLD = "https://api.tibiadata.com/v4/world/Tempestera"
+WORLD = "https://api.tibiadata.com/v5/world/Tempestera"
 
 
 def save(path, data):

@@ -4,7 +4,7 @@ For five-minute monitoring with your PC off, use the [Google Apps Script setup](
 
 ## Local Python option
 
-A Python 3.11+ watcher for [Tempestera](https://api.tibiadata.com/v4/world/Tempestera).
+A Python 3.11+ watcher for [Tempestera](https://api.tibiadata.com/v5/world/Tempestera).
 Uses only the standard library. No Tibia credentials or game client access.
 
 1. Create a dedicated Telegram bot via [BotFather](https://t.me/BotFather) with /newbot.
@@ -62,7 +62,7 @@ missed. The local Python launcher only sends login and level alerts.
 ### Weekly and monthly experience
 
 The group report shows net XP for the last **7 and 30 days** per player.
-The bot reads the [Tempestera experience rankings](https://api.tibiadata.com/v4/highscores/Tempestera/experience/all/1)
+The bot reads the [Tempestera experience rankings](https://api.tibiadata.com/v5/highscores/Tempestera/experience/all/1)
 once per UTC day, saving only watched totals in private Script Properties. Net
 gain includes losses. Rankings can lag gameplay. The first sample establishes
 a baseline. A shorter comparison is labeled with its actual duration.
@@ -74,3 +74,5 @@ Pending means the scan is incomplete. Unavailable means the player was
 absent from the daily rankings (currently limited to 1,000 players).
 The bot keeps 31 calendar dates, including today. Missing days are never
 treated as zero XP. Storage loss or removal from the watchlist resets history.
+
+Google Apps Script also sends death alerts for tracked characters, with the level at death and the killers recorded by TibiaData. See [death alerts](APPS-SCRIPT.md#death-alerts).

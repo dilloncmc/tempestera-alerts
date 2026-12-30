@@ -79,3 +79,22 @@ do not trigger alerts. The bot compares names, so a rename can appear as a
 departure and a join. Changes between polls may be missed. Run testGuildAlerts
 after the first check to verify the saved baseline and simulated alerts
 without posting to Telegram.
+
+### Death alerts
+
+Google checks the TibiaData v5 character histories for everyone on the
+manual lists and synced guild roster, including offline characters.
+
+    "Sample" died at level 72. Killed by Knight, dragon.
+
+The death record supplies the level, killers and summons. Assists are excluded.
+If killer names are missing, the bot uses the recorded reason or indicates
+that the killer is unknown. A death timestamp is processed once per character.
+Earlier deaths are silent when tracking starts. A delayed record can arrive
+on a later check. Removing a character from all lists resets their history.
+
+Each five-minute run checks up to 48 profiles and rotates through larger lists.
+The bot also uses those results for last-login times. At 39 players that is
+11,232 profile requests per day, before world, guild, XP and Telegram calls.
+The execution log shows successful character checks without listing names.
+Run testDeathAlerts to exercise message formatting without sending a report.

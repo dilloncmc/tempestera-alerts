@@ -4,7 +4,7 @@ import time
 
 import bot
 
-BASE = "https://api.tibiadata.com/v4/highscores/Tempestera/experience/all/"
+BASE = "https://api.tibiadata.com/v5/highscores/Tempestera/experience/all/"
 
 
 def read_page(page):

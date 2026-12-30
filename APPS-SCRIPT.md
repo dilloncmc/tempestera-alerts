@@ -129,7 +129,7 @@ An explicit BOTTERS entry takes priority. Overlaps generate one alert.
 Send **/online** or **/online@YourBotUsername** in the configured group
 for a compact Apps Script report. It lists only online characters under
 [HUNTED] and [BOTTERS], with level, observed duration,
-net session XP and average XP/hour. Both /online and logout alerts divide net XP
+net session XP and average XP/hour. /online, /hunted and logout alerts divide net XP
 by observed session hours. Rates include losses, use the same estimates or level
 bounds as session XP, and require elapsed time. Delayed logout edits keep the
 original session duration.
@@ -142,7 +142,9 @@ Run testOnlineReport in the editor to check without posting.
 
 In Apps Script, /hunted lists [HUNTED] first and [BOTTERS] second. Each nonempty
 list starts a new message with online players first. Continued messages repeat
-the list name and online count. Run testHuntedReport to check without posting.
+the list name and online count. Online entries include net session XP and XP/hour
+above the 7-day and 30-day totals. Offline entries keep their history only.
+Run testHuntedReport to check without posting.
 
 The Apps Script /hunted report compares cumulative XP from TibiaData or
 [GuildStats](https://guildstats.eu/info). It chooses the longest available

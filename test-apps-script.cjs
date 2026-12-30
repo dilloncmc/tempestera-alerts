@@ -387,6 +387,8 @@ test('continued report pages keep the correct tag, counts and complete records',
     for(const block of page.split('\n\n').slice(1)){
       assert.equal(page.startsWith('[BOTTERS]'),botters.has(block.split(' — ')[0]));
       assert.match(block,/Observed logins:/);
+      assert.equal(block.includes('Net session XP:'),block.includes(' — online'));
+      assert.equal(block.includes('XP/hour:'),block.includes(' — online'));
     }
   }
   assert.equal(pages.join('').match(/ — /g).length,40);
@@ -469,4 +471,28 @@ test('hourly rates use observed time and never divide by zero',()=>{
   assert.match(api.logoutText_(sample,null,true),/XP\/hour: -742,700 to -247,550 \(level bounds\)/);
   sample.base={value:200,when:0};
   assert.match(api.logoutText_(sample,{value:200,when:7200000},true),/XP\/hour: 0 \(estimate\)/);
+});
+
+test('/hunted shares active XP samples with /online and keeps offline history separate',()=>{
+  const f=fixture(), cfg={botters:new Set(['b']),group:'-42'};
+  const entry={times:[],xp:{0:100,7:500},since:0,level:100};
+  const s={time:1800000,day:7,players:{
+    a:{...entry,name:'A',session:{start:0,base:{value:500,when:0}}},
+    b:{...entry,name:'B',session:{startLevel:100,partial:true}},
+    c:{...entry,name:'C',level:null,since:null}
+  }};
+  let calls=0;
+  f.api.sessionTotals_=(_,keys)=>{
+    calls++;assert.deepEqual([...keys],['a']);
+    return new Map([['a',{value:2000,when:1800000}]]);
+  };
+  f.api.report_(cfg,s,new Set(['hunted','online']));
+  assert.equal(calls,1);
+  const [hunted,botters,online]=f.sent.map(m=>m.text);
+  for(const text of [hunted,online])
+    assert.match(text,/Net session XP: \+1,500 \(estimate\)\nXP\/hour: \+3,000 \(estimate\)/);
+  for(const text of [botters,online])
+    assert.match(text,/observed only\)\nNet session XP: ±.*\nXP\/hour: ±/);
+  assert.match(hunted,/C — offline\n7d XP: \+400 • 30d XP: \+400/);
+  assert.doesNotMatch(hunted.split('C — offline')[1],/session XP|XP\/hour/);
 });

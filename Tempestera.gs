@@ -492,10 +492,19 @@ function playerGroups_(cfg,s) {
   return groups;
 }
 
-function onlinePages_(cfg,s) {
+function activeTotals_(s) {
   // Only an active session with a ranking baseline can use a fresh total.
   const keys = Object.keys(s.players).filter(k=>s.players[k].level && s.players[k].session?.base);
-  const totals = sessionTotals_(s,keys);
+  return sessionTotals_(s,keys);
+}
+
+function activeSessionText_(p,s,totals) {
+  const session = {start:p.since,...p.session,end:s.time,endLevel:p.level};
+  const xp = sessionXp_(session,totals.get(keyOf(p.name)),false);
+  return (session.partial?' (observed only)':'')+'\nNet session XP: '+xp;
+}
+
+function onlinePages_(cfg,s,totals=activeTotals_(s)) {
   const pages = [];
   let text = '';
   for (const [tag,players] of playerGroups_(cfg,s)) {
@@ -506,10 +515,7 @@ function onlinePages_(cfg,s) {
     for (const p of online) {
       const mins = Math.max(0,Math.floor((s.time-p.since)/60000));
       const duration = mins ? '~'+Math.floor(mins/60)+'h '+mins%60+'m' : 'under 1m';
-      const session = {start:p.since,...p.session,end:s.time,endLevel:p.level};
-      const xp = sessionXp_(session,totals.get(keyOf(p.name)),false);
-      const line = '\n'+p.name+' — Level '+p.level+' • '+duration+
-        (session.partial?' (observed only)':'')+'\nNet session XP: '+xp;
+      const line = '\n'+p.name+' — Level '+p.level+' • '+duration+activeSessionText_(p,s,totals);
       if (text.length+heading.length+line.length>3500) {
         pages.push(text);
         text = '';
@@ -544,7 +550,7 @@ function testOnlineReport() {
   console.log('Online report passed for '+online.length+' online out of '+Object.keys(s.players).length+'. No messages sent.');
 }
 
-function reportPages_(cfg,s) {
+function reportPages_(cfg,s,totals=activeTotals_(s)) {
   const header = 'Tempestera • '+utc(s.time)+' UTC';
   const pages = [];
   const groups = playerGroups_(cfg,s);
@@ -559,6 +565,7 @@ function reportPages_(cfg,s) {
       const last = p.lastLogin;
       const mins = Math.floor((s.time-p.since)/60000);
       let block = '\n\n'+p.name+' — '+(p.level?'online ~'+Math.floor(mins/60)+'h '+mins%60+'m':'offline');
+      if (p.level) block += activeSessionText_(p,s,totals);
       block += '\n'+gains_(p,s);
       block += '\nLast login: '+(last ? utc(last) : p.times.length ? utc(p.times[p.times.length-1])+' (observed)' : 'unknown');
       block += '\nObserved logins: '+(p.times.slice().reverse().map(utc).join(', ') || 'none yet');
@@ -575,8 +582,9 @@ function reportPages_(cfg,s) {
 
 function report_(cfg,s,commands = new Set(['hunted'])) {
   const pages = [];
+  const totals = activeTotals_(s);
   for (const command of commands)
-    pages.push(...(command==='online' ? onlinePages_(cfg,s) : reportPages_(cfg,s)));
+    pages.push(...(command==='online' ? onlinePages_(cfg,s,totals) : reportPages_(cfg,s,totals)));
   pages.forEach((text,i)=>{
     if (i) Utilities.sleep(3200);
     tg_(cfg,'sendMessage',{chat_id:cfg.group,text});
@@ -586,12 +594,21 @@ function report_(cfg,s,commands = new Set(['hunted'])) {
 function testHuntedReport() {
   const cfg=config_(), s=load_(cfg.store);
   if (s.group!==cfg.group || !s.players) throw Error('Run checkTempestera first');
+  const sample={name:'Sample',level:100,since:0,times:[],xp:{},
+    session:{start:0,base:{value:1000,when:0}}};
+  const preview=reportPages_({botters:new Set()},{time:1800000,day:0,players:{sample}},
+    new Map([['sample',{value:2500,when:1800000}]]));
+  if (!preview[0].includes('Net session XP: +1,500 (estimate)\nXP/hour: +3,000 (estimate)'))
+    throw Error('Ranked session XP failed');
   const pages=reportPages_(cfg,s);
   if (pages.some(page=>page.length>3500)) throw Error('Report page too long');
   for (const [key,p] of Object.entries(s.players)) {
     const matches=pages.filter(page=>page.includes('\n\n'+p.name+' — '));
     if (matches.length!==1 || !matches[0].startsWith(playerTag_(key,cfg.botters)))
       throw Error('Report grouping failed');
+    const entry=matches[0].split('\n\n'+p.name+' — ')[1].split('\n\n')[0];
+    if (entry.includes('\nNet session XP: ')!==!!p.level || entry.includes('\nXP/hour: ')!==!!p.level)
+      throw Error('Report session XP failed');
   }
   for (const tag of ['[HUNTED]','[BOTTERS]']) {
     const section=pages.filter(page=>page.startsWith(tag));

@@ -106,7 +106,7 @@ between checks and estimated net XP (losses included). If monitoring began
 mid-session, the duration covers only the observed portion. Short sessions
 or relogins between polls can go undetected.
 
-    [HUNTED] "Sample" has just logged out!
+    [HUNTED] "Sample" has just logged out! (Level 82)
     Online: ~1h 30m
     Net session XP: +250,000 (estimate)
     XP/hour: +166,667 (estimate)
@@ -145,7 +145,9 @@ list starts a new message with online players first. Continued messages repeat
 the list name and online count. Online entries include net session XP and XP/hour
 above the 7-day and 30-day totals. Offline entries show the last observed
 session duration, net XP and XP/hour. Older records may have only duration.
-Login alerts include the level from the world snapshot that detected the login.
+The /hunted report shows the world feed level while online and the character
+profile level while offline. Failed lookups show the last known level or unknown.
+Login and logout alerts use the first and last levels observed online in that session.
 Run testHuntedReport to check without posting.
 
 The Apps Script /hunted report compares cumulative XP from TibiaData or

@@ -260,7 +260,7 @@ test('logout uses matching ranked snapshots, duration and only one message',()=>
   const f=sessionFixture();
   f.step(0,0);f.step(5,60,1000);f.step(20,60,2000);f.step(95,0,3400);f.step(100,0,3400);
   assert.equal(f.sent.length,2);
-  assert.equal(f.sent[1].text,'[HUNTED] "Test Knight" has just logged out!\nOnline: ~1h 30m\nNet session XP: +2,400 (estimate)\nXP/hour: +1,600 (estimate)');
+  assert.equal(f.sent[1].text,'[HUNTED] "Test Knight" has just logged out! (Level 60)\nOnline: ~1h 30m\nNet session XP: +2,400 (estimate)\nXP/hour: +1,600 (estimate)');
   assert.equal(f.edits.length,0);
 });
 
@@ -352,7 +352,7 @@ test('botter tag wins for levels, death and logout including delayed XP edits',(
   f.store.setProperty('BOTTERS','');
   f.step(25,0,1200,5);
   for (const msg of [f.sent[1],f.edits[0]])
-    assert.ok(msg.text.startsWith('[BOTTERS] "Test Knight" has just logged out!'));
+    assert.ok(msg.text.startsWith('[BOTTERS] "Test Knight" has just logged out! (Level 50)'));
   assert.ok(f.edits[0].text.includes('+200'));
 });
 
@@ -387,8 +387,8 @@ test('continued report pages keep the correct tag, counts and complete records',
     for(const block of page.split('\n\n').slice(1)){
       assert.equal(page.startsWith('[BOTTERS]'),botters.has(block.split(' — ')[0]));
       assert.match(block,/Observed logins:/);
-      assert.equal(block.includes('Net session XP:'),block.includes(' — online'));
-      assert.equal(block.includes('XP/hour:'),block.includes(' — online'));
+      assert.equal(block.includes('Net session XP:'),block.includes(' • online'));
+      assert.equal(block.includes('XP/hour:'),block.includes(' • online'));
     }
   }
   assert.equal(pages.join('').match(/ — /g).length,40);
@@ -493,8 +493,8 @@ test('/hunted shares active XP samples with /online and keeps offline history se
     assert.match(text,/Net session XP: \+1,500 \(estimate\)\nXP\/hour: \+3,000 \(estimate\)/);
   for(const text of [botters,online])
     assert.match(text,/observed only\)\nNet session XP: ±.*\nXP\/hour: ±/);
-  assert.match(hunted,/C — offline\nLast session: not recorded yet\n7d XP: \+400 • 30d XP: \+400/);
-  assert.doesNotMatch(hunted.split('C — offline')[1],/session XP|XP\/hour/);
+  assert.match(hunted,/C — Level unknown • offline\nLast session: not recorded yet\n7d XP: \+400 • 30d XP: \+400/);
+  assert.doesNotMatch(hunted.split('C — Level unknown • offline')[1],/session XP|XP\/hour/);
 });
 
 test('last session survives polling and delayed edits, hides on login and resets at logout',()=>{
@@ -519,4 +519,23 @@ test('legacy duration uses observed login and exit only, partial levels retain b
   f.step(0,50);f.step(15,51);f.step(30,0);
   assert.match(f.api.reportPages_(f.api.config_(),f.api.load_(f.store))[0],
     /Last session: ~0h 30m \(observed only\)\nNet session XP: .*level bounds.*\nXP\/hour: .*level bounds/);
+});
+
+test('offline profile levels never create sessions and failed refreshes label cached levels',()=>{
+  const f=fixture();
+  let profile={name:'Test Knight',world:'Tempestera',level:84};
+  f.api.UrlFetchApp.fetchAll=reqs=>reqs.map(()=>({getResponseCode:()=>200,
+    getContentText:()=>JSON.stringify({character:{character:profile}})}));
+  const page=()=>f.api.reportPages_(f.api.config_(),f.api.load_(f.store),new Map())[0];
+  f.run(0);
+  assert.match(page(),/Test Knight — Level 84 • offline/);
+  profile.world='Other';profile.level=1;f.run(0);
+  assert.match(page(),/Level 84 \(last known\) • offline/);
+  assert.equal(f.sent.length,0);
+  profile.world='Tempestera';f.run(85);
+  assert.match(page(),/Level 85 • online/);
+  assert.equal(f.sent.length,1);
+  f.run(86);f.run(0);
+  assert.match(f.sent.at(-1).text,/logged out! \(Level 86\)/);
+  assert.match(page(),/Level 1 • offline/);
 });

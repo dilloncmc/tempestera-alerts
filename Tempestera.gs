@@ -160,6 +160,7 @@ function advance_(old, names, data, botters = new Set()) {
     const p = online.get(k);
     const record = {tag:playerTag_(k,botters),name:p?.name || prev?.name || k, level:p?.level || null,
       since:p ? prev?.since || t : null, times:prev?.times || [], xp:prev?.xp || {},
+      lastLevel:p?.level || prev?.level || prev?.lastLevel,
       levels:prev?.levels || {}, gs:prev?.gs || {}, gsCheck:prev?.gsCheck};
     if (prev && p && !prev.level) {
       record.times = [...record.times,t].slice(-10);
@@ -239,7 +240,8 @@ function completedSession_(session,total,final) {
 }
 
 function logoutText_(session,total,final) {
-  return (session.tag || '[HUNTED] ')+'"'+session.name+'" has just logged out!\nOnline: '+
+  const level = session.endLevel ? ' (Level '+session.endLevel+')' : '';
+  return (session.tag || '[HUNTED] ')+'"'+session.name+'" has just logged out!'+level+'\nOnline: '+
     completedSession_(session,total,final);
 }
 
@@ -454,8 +456,11 @@ function deathText_(name,d,tag = '[HUNTED] ') {
 function readDeaths_(s,k,data,now) {
   const p = s.players[k], c = data.character;
   if (c.world!=='Tempestera' || keyOf(c.name)!==k) return false;
-  if (p.level==null && Number.isInteger(c.level) && c.level>0 && p.levels)
-    p.levels[s.day] = c.level;
+  // Keep p.level reserved for online status and session transitions.
+  if (p.level==null && Number.isSafeInteger(c.level) && c.level>0) {
+    p.profileLevel = p.lastLevel = c.level;
+    if (p.levels) p.levels[s.day] = c.level;
+  }
   const last = Date.parse(c.last_login);
   if (Number.isFinite(last)) p.lastLogin = last;
   if (data.deaths != null && !Array.isArray(data.deaths)) return false;
@@ -568,6 +573,13 @@ function testOnlineReport() {
   console.log('Online report passed for '+online.length+' online out of '+Object.keys(s.players).length+'. No messages sent.');
 }
 
+function reportLevel_(p) {
+  if (p.level || p.profileLevel) return String(p.level || p.profileLevel);
+  const history = p.levels || {};
+  const cached = p.lastLevel || history[Math.max(...Object.keys(history).map(Number))];
+  return cached ? cached+' (last known)' : 'unknown';
+}
+
 function reportPages_(cfg,s,totals=activeTotals_(s)) {
   const header = 'Tempestera • '+utc(s.time)+' UTC';
   const pages = [];
@@ -582,7 +594,7 @@ function reportPages_(cfg,s,totals=activeTotals_(s)) {
     for (const p of players) {
       const last = p.lastLogin;
       const mins = Math.floor((s.time-p.since)/60000);
-      let block = '\n\n'+p.name+' — '+(p.level?'online ~'+Math.floor(mins/60)+'h '+mins%60+'m':'offline');
+      let block = '\n\n'+p.name+' — Level '+reportLevel_(p)+' • '+(p.level?'online ~'+Math.floor(mins/60)+'h '+mins%60+'m':'offline');
       if (p.level) block += activeSessionText_(p,s,totals);
       else block += '\nLast session: '+lastSession_(p);
       block += '\n'+gains_(p,s);
@@ -632,6 +644,7 @@ function testHuntedReport() {
     if (matches.length!==1 || !matches[0].startsWith(playerTag_(key,cfg.botters)))
       throw Error('Report grouping failed');
     const entry=matches[0].split('\n\n'+p.name+' — ')[1].split('\n\n')[0];
+    if (!entry.startsWith('Level '+reportLevel_(p)+' • ')) throw Error('Missing player level');
     const hasStats=!!p.level || lastSession_(p)!=='not recorded yet';
     if (entry.includes('\nLast session: ')===!!p.level ||
         entry.includes('\nNet session XP: ')!==hasStats || entry.includes('\nXP/hour: ')!==hasStats)
@@ -639,10 +652,12 @@ function testHuntedReport() {
   }
   for (const tag of ['[HUNTED]','[BOTTERS]']) {
     const section=pages.filter(page=>page.startsWith(tag));
-    if (/ — offline[\s\S]* — online ~/.test(section.join('\n'))) throw Error('Report order failed');
+    if (/ • offline[\s\S]* • online ~/.test(section.join('\n'))) throw Error('Report order failed');
     if (section.length) console.log(section[0].split('\n')[0]+' across '+section.length+' message(s).');
   }
-  console.log('Report grouping and order passed. No messages sent.');
+  const roster=Object.values(s.players);
+  console.log('Current levels: '+roster.filter(p=>p.level || p.profileLevel).length+'/'+roster.length+
+    '. Report grouping and order passed. No messages sent.');
 }
 
 function checkTempestera() { run_(false); }
@@ -835,9 +850,9 @@ function testDeathAlerts() {
 
 
 function testLogoutAlerts() {
-  const example = {tag:'[BOTTERS] ',name:'Sample',start:60000,end:5460000,base:{value:1000,when:0}};
+  const example = {tag:'[BOTTERS] ',name:'Sample',endLevel:82,start:60000,end:5460000,base:{value:1000,when:0}};
   const text = logoutText_(example,{value:1250,when:5460000},true);
-  if (!text.startsWith('[BOTTERS] ') || !text.includes('~1h 30m') || !text.includes('+250 (estimate)') ||
+  if (!text.startsWith('[BOTTERS] "Sample" has just logged out! (Level 82)') || !text.includes('~1h 30m') || !text.includes('+250 (estimate)') ||
       !text.includes('XP/hour: +167 (estimate)') ||
       !logoutText_(example,example.base,false).includes('awaiting') ||
       !logoutText_(example,example.base,true).includes('unavailable'))

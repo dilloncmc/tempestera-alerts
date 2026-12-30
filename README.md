@@ -85,3 +85,19 @@ Reports request character data by name from TibiaData. If a record is
 unavailable, the bot falls back to an observed login or shows unknown.
 It stops extra lookups after three failures or about a minute, and still
 lists every tracked name. Activity and reports are never printed to run logs.
+
+### Weekly and monthly experience
+
+Both hosted reports show net XP for the last **7 and 30 days** per player.
+The bot reads the [Tempestera experience rankings](https://api.tibiadata.com/v4/highscores/Tempestera/experience/all/1)
+once per UTC day, saving only watched totals in the encrypted cache. Net
+gain includes losses. Rankings can lag gameplay. The first sample establishes
+a baseline. A shorter comparison is labeled with its actual duration.
+For example, after ten days a report could show the following.
+
+    Net XP • 7d: +8,400,000 • 30d: +12,000,000 (10d only)
+
+Pending means the scan is incomplete. Unavailable means the player was
+absent from the daily rankings (currently limited to 1,000 players).
+The bot keeps 31 calendar dates, including today. Missing days are never
+treated as zero XP. Cache loss or removal from the watchlist resets history.

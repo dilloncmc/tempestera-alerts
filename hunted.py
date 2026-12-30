@@ -6,6 +6,7 @@ from urllib.request import urlopen
 import json
 
 import bot
+import experience
 
 
 def record(old, state, stamp, names):
@@ -81,6 +82,7 @@ def reports(state, labels, stamp):
         if online and since is not None:
             mins = max(0, int((stamp - since) // 60))
             line += f" (observed ~{mins // 60}h {mins % 60}m, since {utc(since)})"
+        line += "\n" + experience.summary(state, key, stamp)
         if latest:
             line += "\nLast login (TibiaData): " + utc(latest)
         elif times:

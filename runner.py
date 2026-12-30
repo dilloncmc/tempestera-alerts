@@ -8,6 +8,7 @@ from pathlib import Path
 
 import bot
 import hunted
+import experience
 
 CACHE = Path("monitor.enc")
 
@@ -45,6 +46,7 @@ def run():
         return
     state = bot.advance({**old, "timestamp": 0}, stamp, players, names)
     hunted.record(old, state, stamp, names)
+    experience.collect(old, state, names, stamp)
     try:
         # bot.flush checkpoints to state.json on this ephemeral runner only.
         bot.flush(state, names, {"token": token, "chat_id": group})

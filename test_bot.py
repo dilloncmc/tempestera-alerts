@@ -84,7 +84,8 @@ class Hosted(unittest.TestCase):
     @patch("bot.telegram")
     @patch("bot.snapshot")
     @patch("bot.request")
-    def test_encrypted_cache_across_runs(self, request, snapshot, telegram):
+    @patch("experience.read_page", return_value=(1, {"test knight": 500}))
+    def test_encrypted_cache_across_runs(self, page, request, snapshot, telegram):
         import importlib.util
         import os
         import tempfile
@@ -157,3 +158,45 @@ class Hunted(unittest.TestCase):
         hunted.handle("token", "-1", state, {"k": "Knight"}, 7200, True)
         self.assertIn("Last login (TibiaData): 1970-01-01 01:00", send.call_args.kwargs["text"])
         self.assertEqual(state["offset"], 2)
+
+class Experience(unittest.TestCase):
+    @patch("experience.time.sleep")
+    @patch("experience.read_page")
+    def test_daily_pages_and_rollover(self, read, sleep):
+        import experience as xp
+        old = {}
+        for day in range(32):
+            stamp = day * 86400
+            read.side_effect = [(2, {"other": 10}), (2, {"knight": 100000000000 + day * 1200})]
+            state = {}
+            xp.collect(old, state, {"knight", "absent"}, stamp)
+            again = {}
+            xp.collect(state, again, {"knight", "absent"}, stamp + 300)
+            self.assertEqual(state, again)
+            old = state
+        self.assertEqual(read.call_count, 64)
+        self.assertEqual(len(state["xp"]["knight"]), 31)
+        self.assertEqual(xp.summary(state, "knight", stamp), "Net XP • 7d: +8,400 • 30d: +36,000")
+        self.assertIn("unavailable", xp.summary(state, "absent", stamp))
+
+    @patch("experience.read_page")
+    def test_partial_and_failed_request(self, read):
+        import experience as xp
+        read.side_effect = [(1, {"k": 5000}), TimeoutError(), (1, {"k": 4000})]
+        first, failed, later = {}, {}, {}
+        xp.collect({}, first, {"k"}, 0)
+        self.assertIn("collecting", xp.summary(first, "k", 0))
+        xp.collect(first, failed, {"k"}, 86400)
+        self.assertIn("pending", xp.summary(failed, "k", 86400))
+        xp.collect(failed, later, {"k"}, 90000)
+        self.assertIn("-1,000 (1d only)", xp.summary(later, "k", 90000))
+
+    @patch("hunted.last_login", return_value=None)
+    @patch("hunted.time.sleep")
+    def test_report_includes_xp(self, sleep, lookup):
+        import hunted
+        state = dict(levels={}, history={}, since={}, xp={"k": {"1970-01-01": 100,
+                                                               "1970-01-08": 100}})
+        report = next(hunted.reports(state, {"k": "Knight"}, 604800))
+        self.assertIn("7d: +0", report)
+        self.assertIn("30d: +0 (7d only)", report)

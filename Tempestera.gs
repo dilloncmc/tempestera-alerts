@@ -1174,20 +1174,28 @@ function adminCommands_(cfg,s,updates) {
 }
 
 
-// Deploy as a web app with access limited to "Only myself".
+// Public web releases must contain only the read-only dashboard functions.
 // Never send the backing state, identifiers, or bot credentials to the page.
 function dashboardData() {
-  const cfg=config_(),s=load_(cfg.store);
-  if (!s.players || s.group!==cfg.group) throw Error('No current snapshot');
+  const store=PropertiesService.getScriptProperties();
+  const cache=typeof CacheService==='undefined'?null:CacheService.getScriptCache();
+  const prior=cache?.get('publicRosterSoundV1');
+  if (prior) return JSON.parse(prior);
+  const s=load_(store);
+  if (!s.players || s.group!==store.getProperty('TELEGRAM_CHAT_ID').trim()) throw Error('No current snapshot');
   const rows=Object.entries(s.players).map(([k,p])=>({
     name:p.name,level:reportLevel_(p),voc:p.voc||'—',world:p.world||'Tempestera',
-    list:cfg.botters.has(k)?'Botters':'Hunted',online:!!p.level,
+    list:p.tag==='[BOTTERS] '?'Botters':'Hunted',online:!!p.level,
     minutes:p.level?Math.max(0,Math.floor((s.time-p.since)/60000)):null,
     offline:p.level?'':offlineText_(p,s.time).trim(),
     last:p.level?'':lastSession_(p),xp:gains_(p,s),login:p.lastLogin?utc(p.lastLogin)+' UTC':'Unknown',
     tibia:profileUrl_(p.name),gs:profileUrl_(p.name,true)
   }));
-  return {time:s.time,rows};
+  // Only observed transitions. Do not publish individual login histories.
+  const logins=Object.values(s.players).flatMap(p=>p.times||[]).filter(t=>t>=s.time-DAY).sort((a,b)=>a-b);
+  const result={time:s.time,rows,logins};
+  try {cache?.put('publicRosterSoundV1',JSON.stringify(result),30);} catch (_) {}
+  return result;
 }
 
 function testOperations() {
@@ -1228,9 +1236,20 @@ b{overflow-wrap:anywhere}.detail{background:#0e1826;border-top:1px solid #263448
 .detail div{white-space:pre-line}a{color:#99c4ff;text-underline-offset:4px}.tools{grid-column:1/-1}.panel{padding:26px;text-align:center}
 footer{margin-top:25px;font-size:13px;color:#91a5bf}
 @media(max-width:710px){main{padding:24px 14px}section{grid-template-columns:1fr 1fr;gap:8px}article{padding:12px;font-size:13px}summary{grid-template-columns:1fr 1fr auto;gap:6px;padding:12px}summary b{grid-column:1/3}summary:after{display:none}.detail{grid-template-columns:1fr}input{flex-basis:100%}button,select{font-size:14px;padding:8px}}
+#soundBox{position:sticky;top:0;z-index:5;display:flex;gap:20px;align-items:center;border:1px solid #30445c;border-radius:14px;background:#101c2d;padding:12px;margin-top:20px}
+#ytFrame{width:356px;height:201px;flex-shrink:0}#ytFrame iframe{display:block;border:0}
+#soundBox h2{font-size:18px;margin:0 0 4px}#soundStatus{font-size:14px;color:#9bafc7;margin:8px 0 14px}
+#soundBox button{font-size:14px;margin:3px 4px 3px 0}#testSound{background:#235388}
+button:disabled{opacity:.6;cursor:default}
+@media(max-width:760px){#soundBox{display:block;padding:10px}#ytFrame{width:100%;max-width:356px;height:200px;margin:0 auto 8px}#soundBox h2{display:none}#soundStatus{margin:2px 0}#soundBox button{font-size:13px}}
+@media(max-height:660px){#soundBox{position:static}}
 </style></head><body><main>
-<header><div><div class="brand">LAMBO ALERTS &nbsp; / &nbsp; PRIVATE</div><h1>Tempestera</h1>
+<header><div><div class="brand">LAMBO ALERTS &nbsp; / &nbsp; PUBLIC</div><h1>Tempestera</h1>
 <div id="stamp" role="status">Loading the latest check…</div></div><button id="refresh">↻ Refresh</button></header>
+<aside id="soundBox" aria-label="Login sound"><div id="ytFrame"><div id="ytLogin"></div></div>
+<div><h2>Login alerts</h2><a href="https://www.youtube.com/watch?v=xjjdbsIjWgg" target="_blank" rel="noopener noreferrer">Let’s Get It ↗</a>
+<div id="soundStatus" role="status">Connecting to YouTube…</div>
+<button id="testSound" disabled>Test sound · 100%</button><button id="muteSound">Mute alerts</button></div></aside>
 <section><article>Online now<strong id="now" class="green">—</strong></article>
 <article>Hunted online<strong id="hun" class="blue">—</strong></article>
 <article>Botters online<strong id="bot" class="pink">—</strong></article>
@@ -1239,10 +1258,98 @@ footer{margin-top:25px;font-size:13px;color:#91a5bf}
 <input type="search" id="q" aria-label="Search players" placeholder="Name or vocation">
 <select id="sort" aria-label="Sort players"><option>Online first</option><option>Level</option><option>Name</option></select></nav>
 <div id="count" class="muted"></div><div id="rows"></div>
-<footer>Open a player for XP, session history and profile links. Times are approximate. The monitor checks every five minutes.</footer></main>
+<footer>List labels are user-defined. They do not establish rule violations. Open a player for XP, session history and profile links. Times are approximate. The monitor checks every five minutes.</footer></main>
 <script>
 const el=id=>document.getElementById(id);
 let snapshot,mode='All',busy=false;
+// YouTube must be visible for scripted playback. Ignore the initial roster.
+let player,ready=false,visible=false,enabled=true,playing=false,blocked=false,pending=0,watermark=null;
+const soundStatus=text=>{el('soundStatus').textContent=text};
+function noteLogins(s){
+  if(!Number.isFinite(s.time) || (watermark!==null && s.time<=watermark))return;
+  if(watermark!==null && enabled)
+    pending+=(s.logins||[]).filter(t=>t>watermark && t<=s.time).length;
+  watermark=s.time;
+  playNext();
+}
+function playNext(){
+  if(!enabled || blocked || playing || !pending)return;
+  if(!ready)return;
+  if(!visible || document.hidden){
+    soundStatus('Waiting for player visibility · '+pending+' queued');return;
+  }
+  playing=true;
+  pending--;
+  soundStatus('Playing login alert · 100%');
+  player.unMute();
+  player.setVolume(100);
+  player.loadVideoById('xjjdbsIjWgg',0);
+}
+function retrySound(){
+  if(!ready || !enabled)return;
+  blocked=false;
+  if(!pending && !playing)pending=1;
+  playNext();
+}
+function pausedSound(){
+  if(playing && enabled)pending++;
+  playing=false;blocked=true;
+  el('testSound').textContent='Enable sound · 100%';
+  soundStatus('Playback blocked. Click Enable sound.');
+}
+function finishSound(){
+  if(!playing)return;
+  playing=false;
+  soundStatus('Listening for logins · 100%');
+  el('testSound').textContent='Test sound · 100%';
+  playNext();
+}
+function playerFailed(){
+  playing=false;ready=false;
+  el('testSound').disabled=true;
+  soundStatus('YouTube unavailable. Reload to retry.');
+}
+function onYouTubeIframeAPIReady(){
+  player=new YT.Player('ytLogin',{videoId:'xjjdbsIjWgg',width:'100%',height:'100%',
+    playerVars:{playsinline:1,rel:0,autoplay:0},
+    events:{onReady:e=>{
+      player=e.target;ready=true;
+      el('testSound').disabled=!enabled;
+      if(enabled)soundStatus('Listening · Click Test sound to allow playback');
+      playNext();
+    },onStateChange:e=>{
+      if(e.data===0)finishSound();
+      if(e.data===1 && playing)el('testSound').textContent='Test sound · 100%';
+    },onError:playerFailed,onAutoplayBlocked:pausedSound}});
+}
+function visibilityChanged(){
+  if((document.hidden || !visible) && ready && playing){
+    playing=false;pending++;player.pauseVideo();
+  }
+  if(!document.hidden && visible)playNext();
+}
+new IntersectionObserver(entries=>{
+  visible=entries[0].intersectionRatio>0.5;visibilityChanged();
+},{threshold:[0,0.51,1]}).observe(el('ytFrame'));
+document.addEventListener('visibilitychange',()=>{
+  visibilityChanged();if(!document.hidden)refresh();
+});
+el('testSound').onclick=retrySound;
+el('muteSound').onclick=()=>{
+  enabled=!enabled;
+  el('muteSound').textContent=enabled?'Mute alerts':'Enable alerts';
+  el('testSound').disabled=!enabled||!ready;
+  if(!enabled){
+    pending=0;playing=false;
+    if(ready)player.pauseVideo();
+    soundStatus('Login alerts muted');
+  }else if(ready)retrySound();
+  else soundStatus('Waiting for YouTube');
+};
+const ytApi=document.createElement('script');
+ytApi.src='https://www.youtube.com/iframe_api';ytApi.onerror=playerFailed;
+document.head.append(ytApi);
+setTimeout(()=>{if(!ready)playerFailed()},20000);
 function make(type,text,cls){
   const node=document.createElement(type);node.textContent=text||'';node.className=cls||'';return node;
 }
@@ -1283,10 +1390,10 @@ function refresh(){
   google.script.run.withFailureHandler(()=>{done();el('stamp').textContent='Refresh failed. Try again.'})
     .withSuccessHandler(s=>{done();snapshot=s;const stale=Date.now()-s.time>900000;
       el('stamp').style.color=stale?'#ffc269':'#9bafc7';
-      el('stamp').textContent=(stale?'Delayed · ':'Last check · ')+new Date(s.time).toISOString().slice(0,16).replace('T',' ')+' UTC';draw()}).dashboardData();
+      el('stamp').textContent=(stale?'Delayed · ':'Last check · ')+new Date(s.time).toISOString().slice(0,16).replace('T',' ')+' UTC';draw();noteLogins(s)}).dashboardData();
 }
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;
   document.querySelectorAll('[data-mode]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));draw()});
 el('q').oninput=draw;el('sort').onchange=draw;el('refresh').onclick=refresh;
-refresh();setInterval(()=>{if(!document.hidden)refresh()},300000);
+refresh();setInterval(()=>{if(!document.hidden)refresh()},60000);
 </script></body></html>`;

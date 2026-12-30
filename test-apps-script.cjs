@@ -694,3 +694,46 @@ test('shortcut reports use cached data and exclude partial XP windows',()=>{
   f.updates.push({update_id:1,message:{text:'/status',chat:{id:-42},date:Date.now()/1000}});
   f.run(50);assert.match(f.sent[0].text,/UTC\nTracked: 1/);
 });
+
+function soundFixture(){
+  const f=fixture();
+  f.api.HtmlService={createHtmlOutput:html=>({setTitle:()=>({addMetaTag:()=>html})})};
+  const client=f.api.doGet().split('<script>')[1].split('function make(')[0];
+  let observe,visibility,options;
+  const elements={},plays=[];
+  const player={volume:0,unMute(){this.unmuted=true},setVolume(v){this.volume=v},
+    loadVideoById(id,start){plays.push([id,start,this.volume,this.unmuted])},pauseVideo(){}};
+  const context={document:{hidden:false,getElementById:id=>elements[id]??={},
+    addEventListener:(type,cb)=>{visibility=cb},createElement:()=>({}),head:{append(){}}},
+    IntersectionObserver:class {constructor(cb){observe=cb} observe(){}},
+    YT:{Player:class {constructor(id,opts){options=opts;return player}}},setTimeout(){},refresh(){}};
+  vm.runInNewContext(client,context);
+  context.onYouTubeIframeAPIReady();options.events.onReady({target:player});observe([{intersectionRatio:1}]);
+  return {plays,elements,events:options.events,feed:(time,logins)=>context.noteLogins({time,logins}),
+    hidden:value=>{context.document.hidden=value;visibility()},done:()=>options.events.onStateChange({data:0})};
+}
+test('login sound skips baseline and duplicate snapshots and queues simultaneous logins at 100%',()=>{
+  const f=soundFixture();f.feed(5,[5]);f.feed(10,[5]);assert.equal(f.plays.length,0);
+  f.feed(20,[5,20,20]);f.feed(20,[5,20,20]);f.feed(15,[15]);
+  assert.deepEqual(f.plays,[['xjjdbsIjWgg',0,100,true]]);
+  f.done();f.done();assert.equal(f.plays.length,2);
+});
+test('login sound waits for visibility and lets a visitor retry blocked playback or mute',()=>{
+  const f=soundFixture();f.feed(5,[]);f.hidden(true);f.feed(10,[10]);
+  assert.equal(f.plays.length,0);f.hidden(false);assert.equal(f.plays.length,1);
+  f.events.onAutoplayBlocked();f.elements.testSound.onclick();assert.equal(f.plays.length,2);
+  f.done();f.elements.muteSound.onclick();f.feed(20,[10,20]);assert.equal(f.plays.length,2);
+});
+test('dashboard sound feed contains transition times without per-character histories',()=>{
+  const f=fixture();f.run(0);f.run(60);f.run(60);
+  const data=f.api.dashboardData();
+  assert.equal(data.logins.length,1);assert.ok(data.logins[0]<=data.time);
+  assert.equal(data.rows[0].times,undefined);
+});
+
+test('web release includes sound and excludes bot entry points',()=>{
+  const code=require('./build-dashboard.cjs');
+  const ctx={};vm.runInNewContext(code,ctx);
+  assert.deepEqual(Object.keys(ctx).filter(k=>!k.endsWith('_')).sort(),['dashboardData','doGet']);
+  assert.ok(code.includes('xjjdbsIjWgg'));
+});

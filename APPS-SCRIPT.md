@@ -174,12 +174,17 @@ to bound net changes. Short histories are labeled while samples accumulate.
 
 ## Operations and dashboard
 
-The private dashboard runs in the same Apps Script project. Deploy as a web
-app, execute as yourself and set access to **Only myself**. Never publish
-the app for anonymous access. A changed web app needs a new version in
-Manage deployments. The time trigger uses the latest saved script.
-The page refreshes saved observations every five minutes while visible.
-No external hosting, database or extra character requests are needed.
+The public dashboard uses a pinned read-only version. Only deploy the
+output of `node build-dashboard.cjs` to the public web app. Keep the full
+monitor in the editor for scheduled runs. The dashboard checks saved data
+every minute while visible. The monitor still polls TibiaData every five minutes.
+
+The visible YouTube player plays Let’s Get It at 100% player volume once per
+newly observed login on either list. The initial snapshot is silent. Click
+**Test sound** to allow sound in browsers that block automatic playback.
+Keep the tab and player visible. On return the panel checks for missed events
+from the last day, up to ten retained logins per character. Mute applies
+to the current page. YouTube availability and device volume still apply.
 
 ### Telegram commands
 

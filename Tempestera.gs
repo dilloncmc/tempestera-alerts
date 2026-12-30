@@ -1220,7 +1220,7 @@ const DASHBOARD_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><style>
 *{box-sizing:border-box}body{margin:0;background:#0b111b;color:#ecf1fb;font:15px/1.55 system-ui,sans-serif}
 main{max-width:1110px;margin:auto;padding:38px 24px}header,section,nav,.top,.left,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-header,.top{justify-content:space-between}.brand{color:#8bbcff;font-size:12px;font-weight:700;letter-spacing:2px}
+header,.top{justify-content:space-between}
 h1{font-size:clamp(28px,4vw,42px);line-height:1.1;margin:8px 0 12px;letter-spacing:-1.5px}#stamp,small,.muted{color:#9bafc7}
 section{margin:26px 0 24px;display:grid;grid-template-columns:repeat(4,1fr)}
 article,details,.panel{border:1px solid #263448;background:#121c2b;border-radius:14px}
@@ -1238,7 +1238,7 @@ footer{margin-top:25px;font-size:13px;color:#91a5bf}
 @media(max-width:710px){main{padding:24px 14px}section{grid-template-columns:1fr 1fr;gap:8px}article{padding:12px;font-size:13px}summary{grid-template-columns:1fr 1fr auto;gap:6px;padding:12px}summary b{grid-column:1/3}summary:after{display:none}.detail{grid-template-columns:1fr}input{flex-basis:100%}button,select{font-size:14px;padding:8px}}
 #muteSound{min-width:132px}#muteSound[aria-pressed="true"]{color:#bed2ea;background:#162335;border-color:#334661}
 </style></head><body><main>
-<header><div><div class="brand">LAMBO ALERTS &nbsp; / &nbsp; PUBLIC</div><h1>Tempestera</h1>
+<header><div><h1>Tempestera</h1>
 <div id="stamp" role="status">Loading the latest check…</div></div><div class="tools"><button id="muteSound" aria-pressed="false">Mute alerts</button><button id="refresh">↻ Refresh</button></div></header>
 <section><article>Online now<strong id="now" class="green">—</strong></article>
 <article>Hunted online<strong id="hun" class="blue">—</strong></article>

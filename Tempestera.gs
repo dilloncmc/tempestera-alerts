@@ -125,8 +125,12 @@ function guildChanges_(previous, cfg) {
   return changes;
 }
 
+function playerTag_(key,botters) {
+  return botters.has(key)?'[BOTTERS] ':'[HUNTED] ';
+}
+
 function loginText_(name,botters) {
-  return (botters.has(keyOf(name))?'[BOTTERS] ':'[HUNTED] ')+'"'+name+'" has just logged in!';
+  return playerTag_(keyOf(name),botters)+'"'+name+'" has just logged in!';
 }
 
 function advance_(old, names, data, botters = new Set()) {
@@ -143,17 +147,25 @@ function advance_(old, names, data, botters = new Set()) {
   }
   const players = Object.create(null);
   const queue = (old.queue || []).filter(a => a.guild || names.includes(a.key));
+  // Upgrade pending alerts from before player tags were added.
+  for (const item of queue) {
+    if (!item.guild && item.text.startsWith('"')) {
+      const tag = playerTag_(item.key,botters);
+      item.text = tag+item.text;
+      if (item.logout) item.logout.tag = tag;
+    }
+  }
   for (const k of names) {
     const prev = old.players && Object.prototype.hasOwnProperty.call(old.players,k) ? old.players[k] : null;
     const p = online.get(k);
-    const record = {name:p?.name || prev?.name || k, level:p?.level || null,
+    const record = {tag:playerTag_(k,botters),name:p?.name || prev?.name || k, level:p?.level || null,
       since:p ? prev?.since || t : null, times:prev?.times || [], xp:prev?.xp || {},
       levels:prev?.levels || {}, gs:prev?.gs || {}, gsCheck:prev?.gsCheck};
     if (prev && p && !prev.level) {
       record.times = [...record.times,t].slice(-10);
       queue.push({key:k,text:loginText_(p.name,botters)});
     } else if (p && prev && p.level > prev.level) {
-      queue.push({key:k,text:'"'+p.name+'" has just reached level '+p.level+'!'});
+      queue.push({key:k,text:record.tag+'"'+p.name+'" has just reached level '+p.level+'!'});
     }
     players[k] = record;
   }
@@ -209,7 +221,7 @@ function logoutText_(session, total, final) {
     xp = diff===0 && !final ? 'awaiting ranking update' :
       (diff>0?'+':'')+diff.toLocaleString('en-US')+' (estimate)';
   } else if (session.base && !final) xp = 'awaiting ranking update';
-  return '"'+session.name+'" has just logged out!\nOnline: ~'+duration+
+  return (session.tag || '[HUNTED] ')+'"'+session.name+'" has just logged out!\nOnline: ~'+duration+
     (session.partial?' (observed only)':'')+'\nNet session XP: '+xp;
 }
 
@@ -220,6 +232,7 @@ function sessions_(s, old) {
     p.rankPage = prev?.rankPage;
     p.lastExit = prev?.lastExit;
     p.pendingEdit = prev?.pendingEdit;
+    if (p.pendingEdit && !p.pendingEdit.tag) p.pendingEdit.tag = p.tag;
     if (p.level) {
       for (const item of s.queue) if (item.logout && item.key===k) {
         item.text = logoutText_(item.logout,item.logout.total,true);
@@ -243,7 +256,7 @@ function sessions_(s, old) {
           p.session.start-total.when<=2*3600000) p.session.base = total;
     }
     if (!p.level && prev?.level) {
-      const session = {...(prev.session || {start:prev.since,partial:true}),end:now,endLevel:prev.level,name:prev.name};
+      const session = {...(prev.session || {start:prev.since,partial:true}),tag:p.tag,end:now,endLevel:prev.level,name:prev.name};
       const final = !session.base || (total && total.when>=now);
       const text = logoutText_(session,total,final);
       const item = {key:k,text};
@@ -391,7 +404,7 @@ function gains_(p,s) {
 }
 
 // The death record holds the level before any death penalty. Assists are separate.
-function deathText_(name,d) {
+function deathText_(name,d,tag = '[HUNTED] ') {
   const names = [];
   for (const k of Array.isArray(d.killers) ? d.killers : []) {
     if (!k || typeof k.name !== 'string' || !k.name.trim()) continue;
@@ -400,7 +413,7 @@ function deathText_(name,d) {
   }
   const reason = typeof d.reason === 'string' && d.reason.trim() ? d.reason.trim() : 'Killer unknown.';
   const detail = names.length ? 'Killed by '+[...new Set(names)].join(', ')+'.' : reason;
-  return ('"'+name+'" died at level '+d.level+'. '+detail).slice(0,4000);
+  return (tag+'"'+name+'" died at level '+d.level+'. '+detail).slice(0,4000);
 }
 
 function readDeaths_(s,k,data,now) {
@@ -418,7 +431,7 @@ function readDeaths_(s,k,data,now) {
   for (const {d,t} of rows) {
     if (seen.has(t)) continue;
     seen.add(t);
-    s.queue.push({key:k,text:deathText_(c.name,d)});
+    s.queue.push({key:k,text:deathText_(c.name,d,p.tag)});
   }
   p.deathSeen = [...seen];
   return true;
@@ -580,7 +593,7 @@ function testMonitor() {
     const login = step(base,101,1);
     const state = step(step(login,101,2),102,3);
     if (state.queue.length!==2 || state.queue[0].text!=='[HUNTED] "Test Knight" has just logged in!' ||
-        state.queue[1].text!=='"Test Knight" has just reached level 102!' || state.players['test knight'].times.length!==1)
+        state.queue[1].text!=='[HUNTED] "Test Knight" has just reached level 102!' || state.players['test knight'].times.length!==1)
       throw Error('Alert detection failed');
     state.players['test knight'].xp={13:100,36:200,43:500};
     state.sample='x'.repeat(10000);
@@ -652,7 +665,7 @@ function testDeathAlerts() {
     {time:new Date(2000).toISOString(),level:72,killers:[{name:'Knight'},{name:'dragon'}]}]};
   readDeaths_(s,'sample',data,3000);
   readDeaths_(s,'sample',data,3000);
-  if (s.queue.length!==1 || s.queue[0].text!=='"Sample" died at level 72. Killed by Knight, dragon.')
+  if (s.queue.length!==1 || s.queue[0].text!=='[HUNTED] "Sample" died at level 72. Killed by Knight, dragon.')
     throw Error('Death message or deduplication failed');
   const state = load_(config_().store);
   const count = Object.values(state.players).filter(p=>p.deathStart).length;
@@ -661,9 +674,9 @@ function testDeathAlerts() {
 
 
 function testLogoutAlerts() {
-  const example = {name:'Sample',start:60000,end:5460000,base:{value:1000,when:0}};
+  const example = {tag:'[BOTTERS] ',name:'Sample',start:60000,end:5460000,base:{value:1000,when:0}};
   const text = logoutText_(example,{value:1250,when:5460000},true);
-  if (!text.includes('~1h 30m') || !text.includes('+250 (estimate)') ||
+  if (!text.startsWith('[BOTTERS] ') || !text.includes('~1h 30m') || !text.includes('+250 (estimate)') ||
       !logoutText_(example,example.base,false).includes('awaiting') ||
       !logoutText_(example,example.base,true).includes('unavailable'))
     throw Error('Logout format failed');

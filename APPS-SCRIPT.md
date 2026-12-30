@@ -85,7 +85,7 @@ without posting to Telegram.
 Google checks the TibiaData v5 character histories for everyone on the
 manual lists and synced guild roster, including offline characters.
 
-    "Sample" died at level 72. Killed by Knight, dragon.
+    [HUNTED] "Sample" died at level 72. Killed by Knight, dragon.
 
 The death record supplies the level, killers and summons. Assists are excluded.
 If killer names are missing, the bot uses the recorded reason or indicates
@@ -106,7 +106,7 @@ between checks and estimated net XP (losses included). If monitoring began
 mid-session, the duration covers only the observed portion. Short sessions
 or relogins between polls can go undetected.
 
-    "Sample" has just logged out!
+    [HUNTED] "Sample" has just logged out!
     Online: ~1h 30m
     Net session XP: +250,000 (estimate)
 
@@ -119,9 +119,10 @@ net XP range. An unchanged level allows gains or losses within that level.
 Without both levels the amount is unavailable. Run testLogoutAlerts for a
 non-sending format and ranking check.
 
-## Login tags and XP sources
+## Player alert tags and XP sources
 
-Login alerts start with [HUNTED] for WATCHLIST and synced guild members.
+Login, logout, death and level-up alerts start with [HUNTED] for WATCHLIST
+and synced guild members. Logout XP edits retain the original tag.
 An explicit BOTTERS entry takes priority. Overlaps generate one alert.
 
 The Apps Script /hunted report compares cumulative XP from TibiaData or

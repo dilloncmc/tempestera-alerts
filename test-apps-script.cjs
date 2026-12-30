@@ -35,7 +35,7 @@ test('silent baseline, transient failures, session and login',()=>{
   f.run(50); assert.throws(()=>f.run(-1));assert.equal(f.retries(),4);
   f.run(50);f.run(51);f.run(0);f.run(52);f.run(52);
   assert.match(f.sent[1].text,/has just logged out!/);
-  assert.deepEqual(f.sent.filter((_,i)=>i!==1).map(x=>x.text),['"Test Knight" has just reached level 51!','[HUNTED] "Test Knight" has just logged in!']);
+  assert.deepEqual(f.sent.filter((_,i)=>i!==1).map(x=>x.text),['[HUNTED] "Test Knight" has just reached level 51!','[HUNTED] "Test Knight" has just logged in!']);
 });
 test('group commands stay scoped and are acknowledged once',()=>{
   const f=fixture();
@@ -137,7 +137,7 @@ test('outages, incomplete, duplicate, stale and wrong-world rosters keep prior h
     assert.equal(f.store.getProperty('GUILD_CACHE'),initial);
   }
   f.run(41);
-  assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" has just reached level 41!']);
+  assert.deepEqual(f.sent.map(m=>m.text),['[HUNTED] "Test Knight" has just reached level 41!']);
 });
 
 test('no initial, reordered, case-only or repeated announcements',()=>{
@@ -196,7 +196,7 @@ test('silent enrollment, event level, multiple killers, no assists or repeats',(
   f.feed([death]);f.run(79);assert.equal(f.sent.length,0);
   f.baseline();f.feed(null);f.run(79);
   f.feed([death]);f.run(79);f.run(79);
-  assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" died at level 81. Killed by a dragon, Mage (summon: demon).']);
+  assert.deepEqual(f.sent.map(m=>m.text),['[HUNTED] "Test Knight" died at level 81. Killed by a dragon, Mage (summon: demon).']);
   assert.equal(f.sent[0].chat_id,'-42');
 });
 
@@ -218,7 +218,7 @@ test('mismatched characters ignored and failed death delivery retries once',()=>
   f.feed([{time:new Date(epoch+2000).toISOString(),level:21,killers:[{name:'rat'}]}]);
   const tg=f.api.tg_;f.api.tg_=()=>{throw Error('network')};
   assert.throws(()=>f.run(0));f.api.tg_=tg;f.run(0);f.run(0);
-  assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" died at level 21. Killed by rat.']);
+  assert.deepEqual(f.sent.map(m=>m.text),['[HUNTED] "Test Knight" died at level 21. Killed by rat.']);
 });
 
 function sessionFixture() {
@@ -260,7 +260,7 @@ test('logout uses matching ranked snapshots, duration and only one message',()=>
   const f=sessionFixture();
   f.step(0,0);f.step(5,60,1000);f.step(20,60,2000);f.step(95,0,3400);f.step(100,0,3400);
   assert.equal(f.sent.length,2);
-  assert.equal(f.sent[1].text,'"Test Knight" has just logged out!\nOnline: ~1h 30m\nNet session XP: +2,400 (estimate)');
+  assert.equal(f.sent[1].text,'[HUNTED] "Test Knight" has just logged out!\nOnline: ~1h 30m\nNet session XP: +2,400 (estimate)');
   assert.equal(f.edits.length,0);
 });
 
@@ -334,4 +334,24 @@ test('session level change gives bounds when rankings are missing',()=>{
   const f=sessionFixture();
   f.step(0,0);f.step(5,100);f.step(10,102);f.step(15,0);
   assert.match(f.sent.at(-1).text,/\+495,101 to \+1,485,399/);
+});
+
+test('botter tag wins for levels, death and logout including delayed XP edits',()=>{
+  const d=deathFixture();
+  d.store.setProperty('BOTTERS','TEST KNIGHT');
+  d.run(50);d.baseline();
+  d.feed([{level:51,time:new Date(epoch+2000).toISOString(),killers:[{name:'dragon'}]}]);
+  d.run(51);
+  assert.deepEqual(d.sent.map(m=>m.text),[
+    '[BOTTERS] "Test Knight" has just reached level 51!',
+    '[BOTTERS] "Test Knight" died at level 51. Killed by dragon.'
+  ]);
+  const f=sessionFixture();
+  f.store.setProperty('BOTTERS','test knight');
+  f.step(0,0);f.step(5,50,1000,5);f.step(15,0,1000,15);
+  f.store.setProperty('BOTTERS','');
+  f.step(25,0,1200,5);
+  for (const msg of [f.sent[1],f.edits[0]])
+    assert.ok(msg.text.startsWith('[BOTTERS] "Test Knight" has just logged out!'));
+  assert.ok(f.edits[0].text.includes('+200'));
 });

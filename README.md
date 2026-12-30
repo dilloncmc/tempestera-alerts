@@ -77,4 +77,4 @@ treated as zero XP. Storage loss or removal from the watchlist resets history.
 
 Google Apps Script also sends death alerts for tracked characters, with the level at death and the killers recorded by TibiaData. See [death alerts](APPS-SCRIPT.md#death-alerts).
 
-Google Apps Script tags logins with [HUNTED] or [BOTTERS]. It uses TibiaData rankings, dated GuildStats totals for reports, and level bounds when XP samples are missing. See [logout alerts](APPS-SCRIPT.md#logout-alerts).
+Google Apps Script tags login, logout, death and level-up alerts with [HUNTED] or [BOTTERS]. It uses TibiaData rankings, dated GuildStats totals for reports, and level bounds when XP samples are missing. See [logout alerts](APPS-SCRIPT.md#logout-alerts).

@@ -34,7 +34,8 @@ test('silent baseline, transient failures, session and login',()=>{
   const f=fixture();
   f.run(50); assert.throws(()=>f.run(-1));assert.equal(f.retries(),4);
   f.run(50);f.run(51);f.run(0);f.run(52);f.run(52);
-  assert.deepEqual(f.sent.map(x=>x.text),['"Test Knight" has just reached level 51!','"Test Knight" has just logged in!']);
+  assert.match(f.sent[1].text,/has just logged out!/);
+  assert.deepEqual(f.sent.filter((_,i)=>i!==1).map(x=>x.text),['"Test Knight" has just reached level 51!','"Test Knight" has just logged in!']);
 });
 test('group commands stay scoped and are acknowledged once',()=>{
   const f=fixture();
@@ -117,11 +118,11 @@ test('guild-only joiners start silently and departed members lose pending alerts
   feed(['Test Knight']); f.run(50);
   assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" has joined Example!', '"Visitor" has left Example!']);
   f.run(0);f.run(51);
-  assert.equal(f.sent.length,3);
+  assert.equal(f.sent.length,4);
   const s=f.api.load_(f.store);
   s.queue.push({key:'test knight',text:'obsolete'});f.api.save_(f.store,s);
   feed(['Visitor']);f.run(52);
-  assert.deepEqual(f.sent.slice(3).map(m=>m.text),['"Visitor" has joined Example!', '"Test Knight" has left Example!']);
+  assert.deepEqual(f.sent.slice(4).map(m=>m.text),['"Visitor" has joined Example!', '"Test Knight" has left Example!']);
   assert.equal(f.api.load_(f.store).players['test knight'],undefined);
 });
 
@@ -218,4 +219,79 @@ test('mismatched characters ignored and failed death delivery retries once',()=>
   const tg=f.api.tg_;f.api.tg_=()=>{throw Error('network')};
   assert.throws(()=>f.run(0));f.api.tg_=tg;f.run(0);f.run(0);
   assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" died at level 21. Killed by rat.']);
+});
+
+function sessionFixture() {
+  const f=fixture(), edits=[];
+  const origin=Date.UTC(2026,11,30);
+  let clock=origin, xp, age;
+  const fetch=f.api.UrlFetchApp.fetch;
+  f.api.UrlFetchApp.fetch=(url,opts)=>{
+    const r=fetch(url,opts);
+    if (url.includes('/world/')) {
+      const d=JSON.parse(r.getContentText());
+      d.information.timestamp=new Date(clock).toISOString();
+      return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(d)};
+    }
+    return r;
+  };
+  f.api.UrlFetchApp.fetchAll=reqs=>reqs.map(req=>{
+    const page=Number(req.url.split('/').pop());
+    const data={information:{timestamp:new Date(clock).toISOString()},
+      highscores:{world:'Tempestera',category:'experience',vocation:'all',highscore_age:age,
+        highscore_page:{current_page:page,total_pages:2},highscore_list:page===2 && xp!=null?
+          [{name:'Test Knight',value:xp,world:'Tempestera'}]:[]}};
+    return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(data)};
+  });
+  const tg=f.api.tg_;
+  f.api.tg_=(cfg,method,body)=>{
+    if (method==='editMessageText') {edits.push(body);return {};}
+    const res=tg(cfg,method,body);
+    return method==='sendMessage'?{message_id:f.sent.length}:res;
+  };
+  f.step=(minute,level,value,minutesOld=0)=>{
+    clock=origin+minute*60000;xp=value;age=minutesOld;f.run(level);
+  };
+  f.edits=edits;
+  return f;
+}
+
+test('logout uses matching ranked snapshots, duration and only one message',()=>{
+  const f=sessionFixture();
+  f.step(0,0);f.step(5,60,1000);f.step(20,60,2000);f.step(95,0,3400);f.step(100,0,3400);
+  assert.equal(f.sent.length,2);
+  assert.equal(f.sent[1].text,'"Test Knight" has just logged out!\nOnline: ~1h 30m\nNet session XP: +2,400 (estimate)');
+  assert.equal(f.edits.length,0);
+});
+
+test('stale ranking is pending then updated in place with a net loss',()=>{
+  const f=sessionFixture();
+  f.step(0,0);f.step(5,50,1000,5);f.step(15,0,1000,15);
+  assert.match(f.sent[1].text,/awaiting ranking update/);
+  f.step(25,0,800,5);f.step(35,0,800);
+  assert.equal(f.sent.length,2);assert.equal(f.edits.length,1);
+  assert.equal(f.edits[0].message_id,2);assert.equal(f.edits[0].chat_id,'-42');
+  assert.match(f.edits[0].text,/-200 \(estimate\)/);
+});
+
+test('unranked or already online players get duration without invented XP',()=>{
+  const f=sessionFixture();
+  f.step(0,60,null);f.step(15,0,null);
+  assert.match(f.sent[0].text,/0h 15m \(observed only\)/);
+  assert.match(f.sent[0].text,/XP: unavailable/);
+});
+
+test('no XP from a later session is credited to an earlier logout',()=>{
+  const f=sessionFixture();
+  f.step(0,0);f.step(5,50,1000);f.step(10,0,1000,5);f.step(15,50,5000);
+  f.step(30,50,6000);
+  assert.equal(f.edits.length,1);assert.match(f.edits[0].text,/unavailable/);
+});
+
+test('ranking timeout never produces a zero XP claim',()=>{
+  const f=sessionFixture();
+  f.step(0,0);f.step(5,60,1000);
+  f.api.UrlFetchApp.fetchAll=()=>{throw Error('timeout')};
+  f.step(25,0);f.step(150,0);
+  assert.match(f.sent[1].text,/awaiting/);assert.match(f.edits[0].text,/unavailable/);
 });

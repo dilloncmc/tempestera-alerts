@@ -98,3 +98,22 @@ The bot also uses those results for last-login times. At 39 players that is
 11,232 profile requests per day, before world, guild, XP and Telegram calls.
 The execution log shows successful character checks without listing names.
 Run testDeathAlerts to exercise message formatting without sending a report.
+
+### Logout alerts
+
+An observed online-to-offline change sends one message with the duration
+between checks and estimated net XP (losses included). If monitoring began
+mid-session, the duration covers only the observed portion. Short sessions
+or relogins between polls can go undetected.
+
+    "Sample" has just logged out!
+    Online: ~1h 30m
+    Net session XP: +250,000 (estimate)
+
+TibiaData publishes XP in cached rankings, not at the precise login or
+logout time. The bot looks for the same character at both ends. If the
+last ranking is delayed, it can edit the original message as fresher data
+arrives. It stops checking after two hours or at the next detected login.
+Missing or unusable samples are marked unavailable. Characters outside
+the ranked list still get duration alerts. Run testLogoutAlerts in the
+editor for a non-sending format and live ranking check.

@@ -76,3 +76,5 @@ The bot keeps 31 calendar dates, including today. Missing days are never
 treated as zero XP. Storage loss or removal from the watchlist resets history.
 
 Google Apps Script also sends death alerts for tracked characters, with the level at death and the killers recorded by TibiaData. See [death alerts](APPS-SCRIPT.md#death-alerts).
+
+Google Apps Script sends logout alerts with observed duration and estimated net session XP when rankings permit. See [logout alerts](APPS-SCRIPT.md#logout-alerts).

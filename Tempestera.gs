@@ -156,6 +156,122 @@ function advance_(old, names, data) {
   return {time:t,day,players,queue,offset:old.offset || 0, page:reset ? 1 : old.page};
 }
 
+// Rankings are cached. Compare two snapshots, never the two daily XP totals.
+function sessionTotals_(state, keys) {
+  const values = new Map();
+  if (!keys.length) return values;
+  const base = API+'highscores/Tempestera/experience/all/';
+  function read(r,page) {
+    if (r.getResponseCode()!==200) return 0;
+    const data = JSON.parse(r.getContentText()), h = data.highscores;
+    const when = Date.parse(data.information.timestamp)-60000*h.highscore_age;
+    if (h.world!=='Tempestera' || h.category!=='experience' || h.vocation!=='all' ||
+        h.highscore_page.current_page!==page || !Number.isInteger(h.highscore_age) ||
+        h.highscore_age<0 || !Number.isFinite(when) || !Array.isArray(h.highscore_list)) return 0;
+    for (const row of h.highscore_list) {
+      const key = keyOf(row.name);
+      if (keys.includes(key) && row.world==='Tempestera' && Number.isSafeInteger(row.value) &&
+          row.value>=0 && (!values.has(key) || values.get(key).when<when))
+        values.set(key,{value:row.value,when,page});
+    }
+    return Math.min(20,h.highscore_page.total_pages);
+  }
+  const pages = new Set([1]);
+  for (const k of keys) if (state.players[k].rankPage) pages.add(state.players[k].rankPage);
+  let count = 0;
+  function scan(list) {
+    if (!list.length) return;
+    const replies = UrlFetchApp.fetchAll(list.map(n=>({url:base+n,muteHttpExceptions:true,followRedirects:false})));
+    replies.forEach((r,i)=>{
+      try { count = Math.max(count,read(r,list[i])); } catch (_) {}
+    });
+  }
+  try {
+    scan([...pages]);
+    if (values.size<keys.length)
+      scan(Array.from({length:count},(_,i)=>i+1).filter(n=>!pages.has(n)));
+  } catch (_) { console.warn('Session rankings unavailable'); }
+  return values;
+}
+
+function logoutText_(session, total, final) {
+  const minutes = Math.max(0, Math.round((session.end-session.start)/60000));
+  const duration = minutes ? Math.floor(minutes/60)+'h '+minutes%60+'m' : 'under 1m';
+  let xp = 'unavailable';
+  if (session.base && total && total.when>session.base.when && total.when>=session.start) {
+    const diff = total.value-session.base.value;
+    xp = diff===0 && !final ? 'awaiting ranking update' :
+      (diff>0?'+':'')+diff.toLocaleString('en-US')+' (estimate)';
+  } else if (session.base && !final) xp = 'awaiting ranking update';
+  return '"'+session.name+'" has just logged out!\nOnline: ~'+duration+
+    (session.partial?' (observed only)':'')+'\nNet session XP: '+xp;
+}
+
+function sessions_(s, old) {
+  const keys = [], now = s.time;
+  for (const [k,p] of Object.entries(s.players)) {
+    const prev = old.players?.[k];
+    p.rankPage = prev?.rankPage;
+    p.lastExit = prev?.lastExit;
+    p.pendingEdit = prev?.pendingEdit;
+    if (p.level) {
+      for (const item of s.queue) if (item.logout && item.key===k) {
+        item.text = logoutText_(item.logout,item.logout.total,true);
+        delete item.logout;
+      }
+      p.session = prev?.session || {start:p.since,partial:!prev || !!prev.level};
+      if (!p.session.checked || (!p.session.base && now-p.session.start<15*60000)) keys.push(k);
+    } else if (prev?.level) {
+      p.lastExit = now;
+      keys.push(k);
+    }
+    if (p.pendingEdit && !p.pendingEdit.final && !p.level && now>=p.pendingEdit.retry) keys.push(k);
+  }
+  const totals = sessionTotals_(s,[...new Set(keys)]);
+  for (const [k,p] of Object.entries(s.players)) {
+    const prev = old.players?.[k], total = totals.get(k);
+    if (total) p.rankPage = total.page;
+    if (p.level && !p.session.base) {
+      p.session.checked = true;
+      if (total && total.when >= (p.lastExit || 0) && total.when<=p.session.start+5*60000 &&
+          p.session.start-total.when<=2*3600000) p.session.base = total;
+    }
+    if (!p.level && prev?.level) {
+      const session = {...(prev.session || {start:prev.since,partial:true}),end:now,name:prev.name};
+      const final = !session.base || (total && total.when>=now);
+      const text = logoutText_(session,total,final);
+      const item = {key:k,text};
+      if (!final) item.logout = {...session,total,retry:now+10*60000};
+      s.queue.push(item);
+    }
+    const edit = p.pendingEdit;
+    if (!edit || ((!p.level || edit.final) && now<edit.retry)) continue;
+    // Stop at the next login so later hunting never counts toward this session.
+    if (!edit.final && !p.level && total && (!edit.total || total.when>edit.total.when)) edit.total=total;
+    edit.final = !!(edit.final || p.level || now-edit.end>=2*3600000 || edit.total?.when>=edit.end);
+    edit.retry = now+10*60000;
+    edit.due = true;
+  }
+}
+
+function updateLogout_(cfg,s) {
+  for (const p of Object.values(s.players)) {
+    const e = p.pendingEdit;
+    if (!e?.due) continue;
+    e.due = false;
+    const text = logoutText_(e,e.total,e.final);
+    if (text!==e.text) {
+      try {
+        tg_(cfg,'editMessageText',{chat_id:cfg.group,message_id:e.id,text});
+        e.text = text;
+      } catch (_) {
+        if (s.time-e.end<3*3600000) continue;
+      }
+    }
+    if (e.final) delete p.pendingEdit;
+  }
+}
+
 function xpStep_(state) {
   if (!state.page || !Object.keys(state.players).length) return;
   const h = fetch_(API+'highscores/Tempestera/experience/all/'+state.page).highscores;
@@ -166,7 +282,10 @@ function xpStep_(state) {
   for (const row of h.highscore_list) {
     const k = keyOf(row.name);
     if (Object.prototype.hasOwnProperty.call(state.players,k) && row.world === 'Tempestera' &&
-        Number.isSafeInteger(row.value) && row.value >= 0) state.players[k].xp[state.day] = row.value;
+        Number.isSafeInteger(row.value) && row.value >= 0) {
+      state.players[k].xp[state.day] = row.value;
+      state.players[k].rankPage = state.page;
+    }
   }
   state.page = state.page < info.total_pages && Object.values(state.players).some(p=>p.xp[state.day] == null)
     ? state.page+1 : 0;
@@ -284,12 +403,17 @@ function run_(manual) {
     for (const k of cfg.names) if (!s.players[k].level) s.players[k].name = cfg.labels.get(k);
     for (const p of Object.values(s.players))
       for (const d of Object.keys(p.xp)) if (Number(d)<s.day-30) delete p.xp[d];
+    sessions_(s,old);
     checkDeaths_(s,old);
     try { xpStep_(s); } catch (_) { console.warn('Will retry XP scan next run'); }
+    updateLogout_(cfg,s);
     save_(cfg.store,s);
     for (let i=0; i<10 && s.queue.length; i++) {
       if (i) Utilities.sleep(3200);
-      tg_(cfg,'sendMessage',{chat_id:cfg.group,text:s.queue[0].text});
+      const item = s.queue[0];
+      const sent = tg_(cfg,'sendMessage',{chat_id:cfg.group,text:item.text});
+      if (item.logout && sent?.message_id)
+        s.players[item.key].pendingEdit = {...item.logout,id:sent.message_id,text:item.text};
       s.queue.shift();
       save_(cfg.store,s);
     }
@@ -433,4 +557,19 @@ function testDeathAlerts() {
   const state = load_(config_().store);
   const count = Object.values(state.players).filter(p=>p.deathStart).length;
   console.log('Level, killers, history and duplicate tests passed. Death monitoring initialized for '+count+' players. No messages sent.');
+}
+
+
+function testLogoutAlerts() {
+  const example = {name:'Sample',start:60000,end:5460000,base:{value:1000,when:0}};
+  const text = logoutText_(example,{value:1250,when:5460000},true);
+  if (!text.includes('~1h 30m') || !text.includes('+250 (estimate)') ||
+      !logoutText_(example,example.base,false).includes('awaiting') ||
+      !logoutText_(example,example.base,true).includes('unavailable'))
+    throw Error('Logout format failed');
+  const state = load_(config_().store);
+  const keys = Object.keys(state.players);
+  const totals = sessionTotals_(state,keys);
+  console.log('Logout format and stale data checks passed. Ranked characters: '+totals.size+
+    '/'+keys.length+'. No messages sent.');
 }

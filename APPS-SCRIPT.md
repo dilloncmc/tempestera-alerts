@@ -47,6 +47,8 @@ Check Executions for a completed time-driven run before retiring an old host.
 
 ### Private lists
 
+Set DASHBOARD_URL to the public web app URL (https://script.google.com/macros/s/DEPLOYMENT_ID/exec) for /dashboard.
+
 Use WATCHLIST for general tracking and BOTTERS and TRASHTALKER for additional manual lists.
 Both properties accept commas or newlines. Matching ignores case and merges
 duplicates. Both lists get identical login and level alerts. Only the player
@@ -197,6 +199,7 @@ Use the group chat configured in Script Properties. Commands can include
 | /addtrashtalker Name | Group admins | Add or move a verified character to TRASHTALKER |
 | /addbotter Name | Group admins | Add or move a verified character to BOTTERS |
 | /remove Name | Group admins | Remove both manual entries. Guild sync still applies |
+| /dashboard | Group | Open the public web panel using the DASHBOARD_URL script property |
 | /player Name | Group | Detailed tracked character report |
 | /longsessions | Group | Current sessions lasting at least six hours |
 | /status | Group | Snapshot time and counts |

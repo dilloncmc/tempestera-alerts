@@ -771,3 +771,20 @@ test('adding a trashtalker moves a manual entry and preserves other lists',()=>{
   assert.equal(f.store.getProperty('WATCHLIST'),'');
   assert.equal(f.store.getProperty('BOTTERS'),'Archer');
 });
+
+test('/dashboard shares only the configured public URL in the monitored group',()=>{
+  const f=fixture(),tg=f.api.tg_;
+  const url='https://script.google.com/macros/s/test-123_abc/exec';
+  f.store.setProperty('DASHBOARD_URL',url);
+  f.api.tg_=(cfg,method,body)=>method==='getMe'?{username:'SampleBot'}:tg(cfg,method,body);
+  const add=(text,id=-42)=>f.updates.push({update_id:f.updates.length+1,
+    message:{text,chat:{id},date:Date.now()/1000}});
+  add('/dashboard@OtherBot');add('/dashboard',-99);add('/dashboard bad');f.run(0);
+  assert.equal(f.sent.length,0);
+  add('/dashboard@SampleBot');add('/dashboard');f.run(0);
+  assert.equal(f.sent.length,1);
+  assert.equal(f.sent[0].text,'Tempestera dashboard\n'+url);
+  f.store.setProperty('DASHBOARD_URL',url.replace('/exec','/dev'));
+  add('/dashboard');f.run(0);
+  assert.match(f.sent[1].text,/not configured/);
+});

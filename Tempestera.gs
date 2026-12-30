@@ -678,6 +678,12 @@ function report_(cfg,s,commands = new Set(['hunted'])) {
   const pages = [];
   let totals;
   for (const command of [...commands].slice(0,6)) {
+    if (command==='dashboard') {
+      const url=(cfg.store.getProperty('DASHBOARD_URL')||'').trim();
+      pages.push(/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)
+        ? 'Tempestera dashboard\n'+url : 'The dashboard link is not configured yet.');
+      continue;
+    }
     const summary=summaryPage_(s,command);
     if (summary) {pages.push(summary);continue;}
     if (command==='status') {
@@ -823,7 +829,7 @@ function run_(manual) {
       const msg = u.message;
       if (!msg || String(msg.chat.id)!==cfg.group || msg.from?.is_bot ||
           Date.now()-msg.date*1000>3600000) continue;
-      const cmd = /^\/(hunted|online|addhunted|addbotter|addtrashtalker|remove|longsessions|status|player|guild|toponline|topxp|deaths)(?:@([a-z0-9_]+))?(?: +(.+))?$/i.exec((msg.text || '').trim());
+      const cmd = /^\/(hunted|online|dashboard|addhunted|addbotter|addtrashtalker|remove|longsessions|status|player|guild|toponline|topxp|deaths)(?:@([a-z0-9_]+))?(?: +(.+))?$/i.exec((msg.text || '').trim());
       if (!cmd) continue;
       if (cmd[2] && !username) username = tg_(cfg,'getMe',{}).username.toLowerCase();
       if (cmd[2] && cmd[2].toLowerCase()!==username) continue;

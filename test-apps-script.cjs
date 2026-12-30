@@ -391,3 +391,41 @@ test('continued report pages keep the correct tag, counts and complete records',
   }
   assert.equal(pages.join('').match(/ — /g).length,40);
 });
+
+test('/online shows only active players, grouped once, with levels and durations',()=>{
+  const f=fixture(), cfg={botters:new Set(['b'])};
+  const s={time:5400000,players:{
+    b:{name:'B',level:120,since:5400000},a:{name:'A',level:88,since:0},c:{name:'C',level:null}
+  }};
+  assert.deepEqual([...f.api.onlinePages_(cfg,s)],[
+    '[HUNTED] • 1 online\nA — Level 88 • ~1h 30m\n\n[BOTTERS] • 1 online\nB — Level 120 • under 1m'
+  ]);
+  s.players.a.level=null;
+  assert.match(f.api.onlinePages_(cfg,s)[0],/^\[BOTTERS\]/);
+  s.players.b.level=null;
+  assert.deepEqual([...f.api.onlinePages_(cfg,s)],['No tracked players are online on Tempestera.']);
+});
+
+test('/online respects group, bot address, freshness, deduplication and simultaneous /hunted',()=>{
+  const f=fixture(), tg=f.api.tg_;
+  f.api.tg_=(cfg,method,body)=>method==='getMe'?{username:'SampleBot'}:tg(cfg,method,body);
+  const add=(text,id=-42,age=0,bot=false)=>f.updates.push({update_id:f.updates.length+1,
+    message:{text,chat:{id},date:Date.now()/1000-age,from:{is_bot:bot}}});
+  add('/online@OtherBot');add('/online',-99);add('/online',-42,4000);add('/online',-42,0,true);
+  f.run(55);assert.equal(f.sent.length,0);
+  add('/online@SampleBot');f.run(55);
+  assert.match(f.sent[0].text,/Test Knight — Level 55 • under 1m/);
+  add('/online');add('/online');add('/hunted');f.run(55);f.run(55);
+  assert.equal(f.sent.length,3);
+  assert.doesNotMatch(f.sent[1].text,/XP|login/);
+  assert.match(f.sent[2].text,/7d XP/);
+});
+
+test('long online lists repeat headings and keep all rows',()=>{
+  const f=fixture(), players={};
+  for(let i=0;i<100;i++) players[i]={name:'Long player name '+i,level:200,since:0};
+  const pages=f.api.onlinePages_({botters:new Set()},{time:600000,players});
+  assert.ok(pages.length>1);
+  assert.ok(pages.every(t=>t.startsWith('[HUNTED] • 100 online') && t.length<=3500));
+  assert.equal(pages.join('\n').match(/ — Level /g).length,100);
+});

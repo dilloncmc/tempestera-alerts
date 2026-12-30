@@ -77,6 +77,12 @@ treated as zero XP. Storage loss or removal from the watchlist resets history.
 
 Google Apps Script also sends death alerts for tracked characters, with the level at death and the killers recorded by TibiaData. See [death alerts](APPS-SCRIPT.md#death-alerts).
 
+Send **/online** or **/online@YourBotUsername** in the configured group
+for a compact Apps Script report. It lists only online characters under
+[HUNTED] and [BOTTERS], with level and time since first observed online.
+The bot replies on the next successful poll. If nobody is online, it says so.
+Run testOnlineReport in the editor to check without posting.
+
 In Apps Script, /hunted lists [HUNTED] first and [BOTTERS] second. Each nonempty
 list starts a new message with online players first. Continued messages repeat
 the list name and online count. Run testHuntedReport to check without posting.

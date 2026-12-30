@@ -467,13 +467,55 @@ function checkDeaths_(s,old) {
     s.queue.filter(a=>a.text.includes(' died at level ')).length+'.');
 }
 
-function reportPages_(cfg,s) {
-  const header = 'Tempestera • '+utc(s.time)+' UTC';
-  const pages = [];
+function playerGroups_(cfg,s) {
   const groups = new Map([['[HUNTED]',[]],['[BOTTERS]',[]]]);
   for (const [key,p] of Object.entries(s.players))
     groups.get(playerTag_(key,cfg.botters).trim()).push(p);
 
+  return groups;
+}
+
+function onlinePages_(cfg,s) {
+  const pages = [];
+  let text = '';
+  for (const [tag,players] of playerGroups_(cfg,s)) {
+    const online = players.filter(p=>p.level);
+    if (!online.length) continue;
+    const title = tag+' • '+online.length+' online';
+    let heading = (text?'\n\n':'')+title;
+    for (const p of online) {
+      const mins = Math.max(0,Math.floor((s.time-p.since)/60000));
+      const duration = mins ? '~'+Math.floor(mins/60)+'h '+mins%60+'m' : 'under 1m';
+      const line = '\n'+p.name+' — Level '+p.level+' • '+duration;
+      if (text.length+heading.length+line.length>3500) {
+        pages.push(text);
+        text = '';
+        heading = title+(heading?'':' (continued)');
+      }
+      text += heading+line;
+      heading = '';
+    }
+  }
+  pages.push(text || 'No tracked players are online on Tempestera.');
+  return pages;
+}
+
+function testOnlineReport() {
+  const cfg=config_(), s=load_(cfg.store);
+  if (s.group!==cfg.group || !s.players) throw Error('Run checkTempestera first');
+  const pages=onlinePages_(cfg,s);
+  const lines=pages.join('\n').split('\n').filter(line=>line.includes(' — Level '));
+  const online=Object.values(s.players).filter(p=>p.level);
+  if (pages.some(page=>page.length>3500) || lines.length!==online.length ||
+      online.some(p=>!lines.some(line=>line.startsWith(p.name+' — Level '+p.level+' • '))))
+    throw Error('Online report failed');
+  console.log('Online report passed for '+online.length+' online out of '+Object.keys(s.players).length+'. No messages sent.');
+}
+
+function reportPages_(cfg,s) {
+  const header = 'Tempestera • '+utc(s.time)+' UTC';
+  const pages = [];
+  const groups = playerGroups_(cfg,s);
   for (const [tag,players] of groups) {
     if (!players.length) continue;
     // Stable sort preserves roster order among players with the same status.
@@ -499,8 +541,11 @@ function reportPages_(cfg,s) {
   return pages.length ? pages : [header+'\nNo characters on the watchlist yet.'];
 }
 
-function report_(cfg,s) {
-  reportPages_(cfg,s).forEach((text,i)=>{
+function report_(cfg,s,commands = new Set(['hunted'])) {
+  const pages = [];
+  for (const command of commands)
+    pages.push(...(command==='online' ? onlinePages_(cfg,s) : reportPages_(cfg,s)));
+  pages.forEach((text,i)=>{
     if (i) Utilities.sleep(3200);
     tg_(cfg,'sendMessage',{chat_id:cfg.group,text});
   });
@@ -570,18 +615,19 @@ function run_(manual) {
       save_(cfg.store,s);
     }
     const updates = tg_(cfg,'getUpdates',{offset:s.offset,timeout:1,allowed_updates:['message']});
-    let requested = manual, username;
+    const requested = new Set(manual ? ['hunted'] : []);
+    let username;
     for (const u of updates) {
       s.offset = Math.max(s.offset,u.update_id+1);
       const msg = u.message;
       if (!msg || String(msg.chat.id)!==cfg.group || msg.from?.is_bot ||
           Date.now()-msg.date*1000>3600000) continue;
-      const cmd = /^\/hunted(?:@([a-z0-9_]+))?$/i.exec((msg.text || '').trim());
+      const cmd = /^\/(hunted|online)(?:@([a-z0-9_]+))?$/i.exec((msg.text || '').trim());
       if (!cmd) continue;
-      if (cmd[1] && !username) username = tg_(cfg,'getMe',{}).username.toLowerCase();
-      if (!cmd[1] || cmd[1].toLowerCase()===username) requested = true;
+      if (cmd[2] && !username) username = tg_(cfg,'getMe',{}).username.toLowerCase();
+      if (!cmd[2] || cmd[2].toLowerCase()===username) requested.add(cmd[1].toLowerCase());
     }
-    if (requested) report_(cfg,s);
+    if (requested.size) report_(cfg,s,requested);
     if (updates.length) save_(cfg.store,s);
   } finally { lock.releaseLock(); }
 }

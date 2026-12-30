@@ -125,6 +125,12 @@ Login, logout, death and level-up alerts start with [HUNTED] for WATCHLIST
 and synced guild members. Logout XP edits retain the original tag.
 An explicit BOTTERS entry takes priority. Overlaps generate one alert.
 
+Send **/online** or **/online@YourBotUsername** in the configured group
+for a compact Apps Script report. It lists only online characters under
+[HUNTED] and [BOTTERS], with level and time since first observed online.
+The bot replies on the next successful poll. If nobody is online, it says so.
+Run testOnlineReport in the editor to check without posting.
+
 In Apps Script, /hunted lists [HUNTED] first and [BOTTERS] second. Each nonempty
 list starts a new message with online players first. Continued messages repeat
 the list name and online count. Run testHuntedReport to check without posting.

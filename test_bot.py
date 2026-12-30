@@ -1,0 +1,81 @@
+import unittest
+from unittest.mock import patch
+import bot
+
+
+class Alerts(unittest.TestCase):
+    def setUp(self):
+        self.names = {"test knight"}
+        self.state = {}
+
+    def poll(self, level=None, stamp=None):
+        players = {"other": ("Other", 70)}
+        if level:
+            players["test knight"] = ("Test Knight", level)
+        stamp = stamp or self.state.get("timestamp", 0) + 1
+        self.state = bot.advance(self.state, stamp, players, self.names)
+        return [msg for _, msg in self.state["pending"]]
+
+    def test_quiet_start_and_level(self):
+        self.assertEqual(self.poll(50), [])
+        self.assertEqual(self.poll(50), [])
+        self.assertEqual(self.poll(52), ['"Test Knight" has just reached level 52!'])
+
+    def test_login_and_duplicate(self):
+        self.poll()
+        self.poll(50)
+        self.assertEqual(self.poll(50), ['"Test Knight" has just logged in!'])
+
+    def test_relogin_and_loss(self):
+        self.poll(50)
+        self.assertEqual(self.poll(49), [])
+        self.assertEqual(self.poll(), [])
+        self.assertEqual(self.poll(51), ['"Test Knight" has just logged in!'])
+
+    def test_old_snapshot(self):
+        self.poll(10, 5)
+        self.poll(None, 4)
+        self.assertEqual(self.poll(10), [])
+
+    def test_invalid_feed(self):
+        world = dict(name="Tempestera", status="online", players_online=2, online_players=[])
+        with self.assertRaises(ValueError):
+            bot.snapshot({"world": world})
+        world.update(status="offline", players_online=0)
+        with self.assertRaises(ValueError):
+            bot.snapshot({"world": world})
+
+    @patch("bot.save")
+    @patch("bot.request")
+    def test_retry(self, request, save):
+        self.poll()
+        self.poll(50)
+        config = dict(token="fake", chat_id="-123")
+        request.side_effect = [TimeoutError(), {"ok": True, "result": {}}]
+        with self.assertRaises(TimeoutError):
+            bot.flush(self.state, self.names, config)
+        bot.flush(self.state, self.names, config)
+        request.assert_called_with("https://api.telegram.org/botfake/sendMessage",
+                                   dict(chat_id="-123", text='"Test Knight" has just logged in!'))
+        self.assertEqual(self.state["pending"], [])
+        save.assert_called_once()
+
+    def test_new_name_and_removal(self):
+        self.names.clear()
+        self.poll()
+        self.names.add("test knight")
+        self.assertEqual(self.poll(42), [])
+        self.poll(43)
+        self.names.clear()
+        self.assertEqual(self.poll(43), [])
+
+    @patch("bot.CONFIG")
+    @patch("bot.save")
+    @patch("builtins.input", side_effect=["", "-123", "y"])
+    @patch("bot.getpass.getpass", return_value="123:fake")
+    @patch("bot.telegram")
+    def test_setup(self, api, password, prompt, save, config):
+        group = dict(type="supergroup", title="Test", id=-123)
+        api.side_effect = [dict(username="ExampleBot"), [{"message": {"chat": group}}], group]
+        bot.setup()
+        save.assert_called_once_with(config, {"token": "123:fake", "chat_id": "-123"})

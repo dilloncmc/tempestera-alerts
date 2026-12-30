@@ -103,7 +103,9 @@ that observation if an entire session occurred between checks.
 The /hunted report shows the world feed level while online and the character
 profile level while offline. Failed lookups show the last known level or unknown.
 Login and logout alerts use the first and last levels observed online in that session.
-Login alerts include the time from the detected logout to the detected login.
+Login alerts include time offline and the previous session's duration, net XP
+and average XP/hour. The bot uses the last available session data before login,
+including level bounds when rankings are delayed. Missing history is labeled.
 If monitoring began mid-break, "Observed offline for" covers only the tracked time.
 Run testHuntedReport to check without posting.
 

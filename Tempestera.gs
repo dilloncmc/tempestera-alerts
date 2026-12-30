@@ -164,7 +164,11 @@ function advance_(old, names, data, botters = new Set()) {
       levels:prev?.levels || {}, gs:prev?.gs || {}, gsCheck:prev?.gsCheck};
     if (prev && p && !prev.level) {
       record.times = [...record.times,t].slice(-10);
-      queue.push({key:k,text:loginText_(p.name,p.level,botters)+offlineDuration_(prev,t)});
+      // Freeze the preceding session before the new login can supply any XP.
+      const queued = queue.find(a=>a.key===k && a.logout && a.logout.end===prev.lastExit);
+      const prior = lastSession_(prev,true,queued?.logout);
+      queue.push({key:k,text:loginText_(p.name,p.level,botters)+offlineDuration_(prev,t)+
+        '\nLast session: '+prior});
     } else if (p && prev && p.level > prev.level) {
       queue.push({key:k,text:record.tag+'"'+p.name+'" has just reached level '+p.level+'!'});
     }
@@ -245,10 +249,12 @@ function logoutText_(session,total,final) {
     completedSession_(session,total,final);
 }
 
-function lastSession_(p) {
+function lastSession_(p,atLogin=false,queuedLogout=null) {
   if (p.lastLogin>p.lastExit) return 'not recorded yet';
+  const edit=queuedLogout || p.pendingEdit;
+  if (atLogin && edit && edit.end===p.lastExit)
+    return completedSession_(edit,edit.total,true);
   if (p.lastSession) return p.lastSession;
-  const edit=p.pendingEdit;
   if (edit && edit.end===p.lastExit) return completedSession_(edit,edit.total,edit.final);
   // Older snapshots kept observed transition times but no completed XP samples.
   const start=p.times[p.times.length-1];
@@ -799,9 +805,11 @@ function testMonitor() {
         online_players:lv?[{name:'Test Knight',level:lv}]:[]}});
     const base = step({},0,0);
     base.players['test knight'].lastExit=base.time;
+    base.players['test knight'].lastSession=completedSession_(
+      {start:0,end:1800000,base:{value:1000,when:0}},{value:2500,when:1800000},true);
     const login = step(base,101,1);
     const state = step(step(login,101,2),102,3);
-    if (state.queue.length!==2 || state.queue[0].text!=='[HUNTED] "Test Knight" has just logged in! (Level 101)\nOffline for: ~1d 0h 0m' ||
+    if (state.queue.length!==2 || state.queue[0].text!=='[HUNTED] "Test Knight" has just logged in! (Level 101)\nOffline for: ~1d 0h 0m\nLast session: ~0h 30m\nNet session XP: +1,500 (estimate)\nXP/hour: +3,000 (estimate)' ||
         state.queue[1].text!=='[HUNTED] "Test Knight" has just reached level 102!' || state.players['test knight'].times.length!==1)
       throw Error('Alert detection failed');
     state.players['test knight'].xp={13:100,36:200,43:500};
@@ -829,7 +837,7 @@ function testTrackedLogins() {
   for (const p of Object.values(first.players)) p.offlineSince=first.time;
   const login = fake(first,rows,2);
   const repeat = fake(login,rows,3);
-  const expected = new Set(targets.map(n=>loginText_(n,100,cfg.botters)+'\nObserved offline for: ~0h 1m'));
+  const expected = new Set(targets.map(n=>loginText_(n,100,cfg.botters)+'\nObserved offline for: ~0h 1m\nLast session: not recorded yet'));
   if (repeat.queue.length!==expected.size || !repeat.queue.every(a=>expected.delete(a.text)) || expected.size)
     throw Error('Login alert test failed');
   console.log('Verified exact login text and duplicate suppression for '+targets.length+' tracked entries. No messages sent.');

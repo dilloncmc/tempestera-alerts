@@ -35,7 +35,7 @@ test('silent baseline, transient failures, session and login',()=>{
   f.run(50); assert.throws(()=>f.run(-1));assert.equal(f.retries(),4);
   f.run(50);f.run(51);f.run(0);f.run(52);f.run(52);
   assert.match(f.sent[1].text,/has just logged out!/);
-  assert.deepEqual(f.sent.filter((_,i)=>i!==1).map(x=>x.text),['[HUNTED] "Test Knight" has just reached level 51!','[HUNTED] "Test Knight" has just logged in! (Level 52)\nOffline for: under 1m']);
+  assert.deepEqual(f.sent.filter((_,i)=>i!==1).map(x=>x.text),['[HUNTED] "Test Knight" has just reached level 51!','[HUNTED] "Test Knight" has just logged in! (Level 52)\nOffline for: under 1m\nLast session: '+f.sent[1].text.split('Online: ')[1]]);
 });
 test('group commands stay scoped and are acknowledged once',()=>{
   const f=fixture();
@@ -108,7 +108,7 @@ test('guild membership follows the feed without changing manual lists',()=>{
   assert.equal(f.store.getProperty('BOTTERS'),'Test Archer');
   assert.deepEqual(f.sent.map(m=>m.text),['"New Mage" has joined Example!',
     '"Old Mage" has left Example!', '"test knight" has left Example!',
-    '"TEST ARCHER" has left Example!', '[HUNTED] "Test Knight" has just logged in! (Level 50)\nObserved offline for: under 1m']);
+    '"TEST ARCHER" has left Example!', '[HUNTED] "Test Knight" has just logged in! (Level 50)\nObserved offline for: under 1m\nLast session: not recorded yet']);
 });
 
 test('guild-only joiners start silently and departed members lose pending alerts',()=>{
@@ -285,6 +285,8 @@ test('no XP from a later session is credited to an earlier logout',()=>{
   const f=sessionFixture();
   f.step(0,0);f.step(5,50,1000);f.step(10,0,1000,5);f.step(15,50,5000);
   f.step(30,50,6000);
+  assert.match(f.sent.at(-1).text,/Last session: ~0h 5m\nNet session XP: ±.*\nXP\/hour: ±/);
+  assert.doesNotMatch(f.sent.at(-1).text,/awaiting|4,000 \(estimate\)/);
   assert.equal(f.edits.length,1);assert.match(f.edits[0].text,/level bounds/);
 });
 
@@ -502,12 +504,13 @@ test('last session survives polling and delayed edits, hides on login and resets
   f.store.setProperty('BOTTERS','Test Knight');
   const page=()=>f.api.reportPages_(f.api.config_(),f.api.load_(f.store),new Map())[0];
   f.step(0,0);f.step(5,50,1000,5);
-  assert.equal(f.sent[0].text,'[BOTTERS] "Test Knight" has just logged in! (Level 50)\nObserved offline for: ~0h 5m');
+  assert.equal(f.sent[0].text,'[BOTTERS] "Test Knight" has just logged in! (Level 50)\nObserved offline for: ~0h 5m\nLast session: not recorded yet');
   f.step(15,0,1000,15);
   assert.match(page(),/Last session: ~0h 10m\nNet session XP: awaiting/);
   f.step(25,0,800,5);f.step(35,0,800);
   assert.match(page(),/Last session: ~0h 10m\nNet session XP: -200 \(estimate\)\nXP\/hour: -1,200/);
   f.step(40,51,1200);
+  assert.match(f.sent.at(-1).text,/Last session: ~0h 10m\nNet session XP: -200 \(estimate\)\nXP\/hour: -1,200 \(estimate\)$/);
   assert.doesNotMatch(page(),/Last session/);
   f.step(70,0,2200);f.step(75,0,2200);
   assert.match(page(),/Last session: ~0h 30m\nNet session XP: \+1,000 \(estimate\)\nXP\/hour: \+2,000/);
@@ -572,7 +575,27 @@ test('login uses the previous offline interval and preserves it through delivery
   f.api.tg_=tg;
   f.step(1520,71);f.step(1525,71);
   assert.equal(f.sent.length,2);
-  assert.equal(f.sent[1].text,'[HUNTED] "Test Knight" has just logged in! (Level 71)\nOffline for: ~1d 1h 5m');
+  assert.equal(f.sent[1].text,'[HUNTED] "Test Knight" has just logged in! (Level 71)\nOffline for: ~1d 1h 5m\nLast session: '+f.sent[0].text.split('Online: ')[1]);
   f.step(1530,0);f.step(1540,71);
-  assert.match(f.sent.at(-1).text,/Offline for: ~0h 10m$/);
+  assert.match(f.sent.at(-1).text,/Offline for: ~0h 10m\nLast session: ~0h 15m/);
+});
+
+test('login shows the previous session even when the new login ranking differs',()=>{
+  const f=sessionFixture();
+  f.step(0,0);f.step(5,80,1000);f.step(95,0,3400);f.step(155,81,9000);
+  assert.equal(f.sent.at(-1).text,'[HUNTED] "Test Knight" has just logged in! (Level 81)\nOffline for: ~1h 0m\nLast session: ~1h 30m\nNet session XP: +2,400 (estimate)\nXP/hour: +1,600 (estimate)');
+});
+test('an unsent delayed logout and the next login use the same final stats',()=>{
+  const f=sessionFixture();
+  f.step(0,0);f.step(5,50,1000);
+  const tg=f.api.tg_;
+  f.api.tg_=(cfg,method,body)=>{
+    if(method==='sendMessage') throw Error('temporary failure');
+    return tg(cfg,method,body);
+  };
+  assert.throws(()=>f.step(15,0,1000,10),/temporary failure/);
+  f.api.tg_=tg;
+  f.step(25,51,5000);
+  assert.doesNotMatch(f.sent[2].text,/awaiting/);
+  assert.equal(f.sent[2].text.split('Last session: ')[1],f.sent[1].text.split('Online: ')[1]);
 });

@@ -109,6 +109,7 @@ or relogins between polls can go undetected.
     [HUNTED] "Sample" has just logged out!
     Online: ~1h 30m
     Net session XP: +250,000 (estimate)
+    XP/hour: +166,667 (estimate)
 
 TibiaData publishes XP in cached rankings, not at the precise login or
 logout time. The bot looks for the same character at both ends. If the
@@ -127,7 +128,11 @@ An explicit BOTTERS entry takes priority. Overlaps generate one alert.
 
 Send **/online** or **/online@YourBotUsername** in the configured group
 for a compact Apps Script report. It lists only online characters under
-[HUNTED] and [BOTTERS], with level, observed duration and net session XP.
+[HUNTED] and [BOTTERS], with level, observed duration,
+net session XP and average XP/hour. Both /online and logout alerts divide net XP
+by observed session hours. Rates include losses, use the same estimates or level
+bounds as session XP, and require elapsed time. Delayed logout edits keep the
+original session duration.
 The bot compares the login ranking with the latest available ranking on request.
 Cached rankings can lag, so estimates can include losses or show a pending update.
 Without a baseline it shows the possible range from observed levels when available.

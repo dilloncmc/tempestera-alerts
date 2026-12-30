@@ -260,7 +260,7 @@ test('logout uses matching ranked snapshots, duration and only one message',()=>
   const f=sessionFixture();
   f.step(0,0);f.step(5,60,1000);f.step(20,60,2000);f.step(95,0,3400);f.step(100,0,3400);
   assert.equal(f.sent.length,2);
-  assert.equal(f.sent[1].text,'[HUNTED] "Test Knight" has just logged out!\nOnline: ~1h 30m\nNet session XP: +2,400 (estimate)');
+  assert.equal(f.sent[1].text,'[HUNTED] "Test Knight" has just logged out!\nOnline: ~1h 30m\nNet session XP: +2,400 (estimate)\nXP/hour: +1,600 (estimate)');
   assert.equal(f.edits.length,0);
 });
 
@@ -271,7 +271,7 @@ test('stale ranking is pending then updated in place with a net loss',()=>{
   f.step(25,0,800,5);f.step(35,0,800);
   assert.equal(f.sent.length,2);assert.equal(f.edits.length,1);
   assert.equal(f.edits[0].message_id,2);assert.equal(f.edits[0].chat_id,'-42');
-  assert.match(f.edits[0].text,/-200 \(estimate\)/);
+  assert.match(f.edits[0].text,/-200 \(estimate\)\nXP\/hour: -1,200 \(estimate\)/);
 });
 
 test('unranked or already online players get duration without invented XP',()=>{
@@ -398,7 +398,7 @@ test('/online shows only active players, grouped once, with levels and durations
     b:{name:'B',level:120,since:5400000},a:{name:'A',level:88,since:0},c:{name:'C',level:null}
   }};
   assert.deepEqual([...f.api.onlinePages_(cfg,s)],[
-    '[HUNTED] • 1 online\nA — Level 88 • ~1h 30m\nNet session XP: unavailable\n\n[BOTTERS] • 1 online\nB — Level 120 • under 1m\nNet session XP: unavailable'
+    '[HUNTED] • 1 online\nA — Level 88 • ~1h 30m\nNet session XP: unavailable\nXP/hour: unavailable\n\n[BOTTERS] • 1 online\nB — Level 120 • under 1m\nNet session XP: unavailable\nXP/hour: unavailable'
   ]);
   s.players.a.level=null;
   assert.match(f.api.onlinePages_(cfg,s)[0],/^\[BOTTERS\]/);
@@ -440,8 +440,8 @@ test('/online compares the active login baseline with fresh rankings, never dail
     f.step(minute,50,xp,age);
     return f.sent.at(-1).text;
   };
-  assert.match(report(10,1000,10),/Net session XP: awaiting ranking update/);
-  assert.match(report(20,4500,2),/^\[BOTTERS\].*Net session XP: \+3,500 \(estimate\)/s);
+  assert.match(report(10,1000,10),/Net session XP: awaiting ranking update\nXP\/hour: awaiting ranking update/);
+  assert.match(report(20,4500,2),/^\[BOTTERS\].*Net session XP: \+3,500 \(estimate\)\nXP\/hour: \+14,000 \(estimate\)/s);
   assert.match(report(30,900,0),/Net session XP: -100 \(estimate\)/);
   f.step(35,0,900);f.step(40,50,1200);
   assert.match(report(50,1500,0),/Net session XP: \+300 \(estimate\)/);
@@ -457,4 +457,16 @@ test('/online labels observed-only ranges and skips ranking calls without active
   const pages=f.api.onlinePages_({botters:new Set()},s);
   assert.match(pages[0],/observed only\)\nNet session XP: \+495,101 to \+1,485,399 \(level bounds\)/);
   assert.equal(calls,0);
+});
+
+test('hourly rates use observed time and never divide by zero',()=>{
+  const api=fixture().api;
+  const sample={start:0,end:0,startLevel:100,endLevel:102,partial:true,name:'Sample'};
+  assert.match(api.logoutText_(sample,null,true),/observed only.*XP\/hour: unavailable$/s);
+  sample.end=7200000;
+  assert.match(api.logoutText_(sample,null,true),/XP\/hour: \+247,550 to \+742,700 \(level bounds\)/);
+  sample.startLevel=102;sample.endLevel=100;
+  assert.match(api.logoutText_(sample,null,true),/XP\/hour: -742,700 to -247,550 \(level bounds\)/);
+  sample.base={value:200,when:0};
+  assert.match(api.logoutText_(sample,{value:200,when:7200000},true),/XP\/hour: 0 \(estimate\)/);
 });

@@ -213,13 +213,22 @@ function sessionTotals_(state, keys) {
 }
 
 function sessionXp_(session,total,final) {
-  let xp = levelRange_(session.startLevel,session.endLevel);
-  if (session.base && total && total.when>session.base.when && total.when>=session.start) {
+  const elapsed = session.end-session.start;
+  const hours = elapsed/3600000;
+  const estimate = value => (value>0?'+':'')+value.toLocaleString('en-US')+' (estimate)';
+  let xp, rate;
+  if (session.base && total && total.when>session.base.when && total.when>=session.start &&
+      (total.value!==session.base.value || final)) {
     const diff = total.value-session.base.value;
-    xp = diff===0 && !final ? 'awaiting ranking update' :
-      (diff>0?'+':'')+diff.toLocaleString('en-US')+' (estimate)';
-  } else if (session.base && !final) xp = 'awaiting ranking update';
-  return xp;
+    xp = estimate(diff);
+    if (hours>0) rate = estimate(Math.round(diff/hours) || 0);
+  } else if (session.base && !final) {
+    xp = rate = 'awaiting ranking update';
+  } else {
+    xp = levelRange_(session.startLevel,session.endLevel);
+    if (hours>0) rate = levelRange_(session.startLevel,session.endLevel,hours);
+  }
+  return xp+'\nXP/hour: '+(hours>0 ? rate : 'unavailable');
 }
 
 function logoutText_(session, total, final) {
@@ -323,10 +332,13 @@ function signed_(x) {
   return (x>=0?'+':'')+x.toLocaleString('en-US');
 }
 
-function levelRange_(a,b) {
+function levelRange_(a,b,hours=1) {
   if (!a || !b) return 'unavailable';
-  if (a===b) return '±'+(minXp_(a+1)-1-minXp_(a)).toLocaleString('en-US')+' (level bounds)';
-  return signed_(minXp_(b)-minXp_(a+1)+1)+' to '+signed_(minXp_(b+1)-1-minXp_(a))+' (level bounds)';
+  // Round outward to preserve the possible range at hourly rates.
+  const low = Math.floor((minXp_(b)-minXp_(a+1)+1)/hours);
+  const high = Math.ceil((minXp_(b+1)-1-minXp_(a))/hours);
+  if (a===b) return '±'+high.toLocaleString('en-US')+' (level bounds)';
+  return signed_(low)+' to '+signed_(high)+' (level bounds)';
 }
 
 function parseGuildXp_(html,name,now) {
@@ -494,7 +506,7 @@ function onlinePages_(cfg,s) {
     for (const p of online) {
       const mins = Math.max(0,Math.floor((s.time-p.since)/60000));
       const duration = mins ? '~'+Math.floor(mins/60)+'h '+mins%60+'m' : 'under 1m';
-      const session = {...p.session,endLevel:p.level};
+      const session = {start:p.since,...p.session,end:s.time,endLevel:p.level};
       const xp = sessionXp_(session,totals.get(keyOf(p.name)),false);
       const line = '\n'+p.name+' — Level '+p.level+' • '+duration+
         (session.partial?' (observed only)':'')+'\nNet session XP: '+xp;
@@ -522,7 +534,8 @@ function testOnlineReport() {
   const sample=onlinePages_({botters:new Set()},{time:600000,players:{
     sample:{name:'Sample',level:102,since:0,session:{startLevel:100}}
   }});
-  if (!sample[0].includes('Net session XP: +495,101 to +1,485,399 (level bounds)'))
+  if (!sample[0].includes('Net session XP: +495,101 to +1,485,399 (level bounds)') ||
+      !sample[0].includes('XP/hour: +2,970,606 to +8,912,394 (level bounds)'))
     throw Error('Session XP fallback failed');
   const online=Object.values(s.players).filter(p=>p.level);
   if (pages.some(page=>page.length>3500) || lines.length!==online.length ||
@@ -781,6 +794,7 @@ function testLogoutAlerts() {
   const example = {tag:'[BOTTERS] ',name:'Sample',start:60000,end:5460000,base:{value:1000,when:0}};
   const text = logoutText_(example,{value:1250,when:5460000},true);
   if (!text.startsWith('[BOTTERS] ') || !text.includes('~1h 30m') || !text.includes('+250 (estimate)') ||
+      !text.includes('XP/hour: +167 (estimate)') ||
       !logoutText_(example,example.base,false).includes('awaiting') ||
       !logoutText_(example,example.base,true).includes('unavailable'))
     throw Error('Logout format failed');

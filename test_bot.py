@@ -79,3 +79,29 @@ class Alerts(unittest.TestCase):
         api.side_effect = [dict(username="ExampleBot"), [{"message": {"chat": group}}], group]
         bot.setup()
         save.assert_called_once_with(config, {"token": "123:fake", "chat_id": "-123"})
+
+class Hosted(unittest.TestCase):
+    @patch("bot.telegram")
+    @patch("bot.snapshot")
+    @patch("bot.request")
+    def test_encrypted_cache_across_runs(self, request, snapshot, telegram):
+        import importlib.util
+        import os
+        import tempfile
+        from pathlib import Path
+        import runner
+        if not importlib.util.find_spec("cryptography"):
+            self.skipTest("Hosted runner requires cryptography")
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / "monitor.enc"
+            env = dict(TELEGRAM_BOT_TOKEN="123:demo", TELEGRAM_CHAT_ID="-123",
+                       WATCHLIST="Test Knight,Second", GITHUB_OUTPUT=str(Path(folder) / "output"))
+            with patch.dict(os.environ, env), patch.object(runner, "CACHE", cache), patch("bot.save"):
+                for stamp, level in enumerate([None, 50, 50, 51], 1):
+                    online = {"test knight": ("Test Knight", level)} if level else {}
+                    snapshot.return_value = stamp, online
+                    runner.run()
+                    self.assertNotIn(b"knight", cache.read_bytes().lower())
+                self.assertEqual([call.kwargs["text"] for call in telegram.call_args_list],
+                                 ['"Test Knight" has just logged in!',
+                                  '"Test Knight" has just reached level 51!'])

@@ -13,7 +13,7 @@ Uses only the standard library. No Tibia credentials or game client access.
    Capitalization is ignored. Lines starting with # are comments.
 4. Run **python bot.py --check** to verify the live feed without messaging.
 5. Run **python bot.py** and keep one copy running on an awake, connected
-   computer. Ctrl+C stops it. GitHub stores the code only.
+   computer. Ctrl+C stops it. For cloud hosting see below.
 
 The first observation of each name is silent. Each minute the bot rereads
 the file and compares the latest valid world list with its saved snapshot.
@@ -34,3 +34,31 @@ groups to discard pending messages and start fresh. Never upload the entire
 working folder. Run **python -m unittest** for offline tests.
 On Windows, double-click **Start.cmd** to run setup on first launch and
 start monitoring. Use the same shortcut to start it again after a reboot.
+
+## GitHub-hosted monitoring
+
+Leave your PC off. In **Settings → Secrets and variables → Actions**, use
+**New repository secret** for each of the following. Never commit these values
+or enter them in workflow inputs, issues or run logs.
+
+| Repository secret | Value |
+| --- | --- |
+| TELEGRAM_BOT_TOKEN | Token from @BotFather |
+| TELEGRAM_CHAT_ID | Negative numeric ID of your Telegram group |
+| WATCHLIST | Character names separated by commas or newlines |
+
+You can use the local setup command above to identify the group ID. Stop the
+local copy when using Actions to avoid duplicate alerts. Update the WATCHLIST
+secret to change names. Keep write access limited to trusted collaborators.
+
+Open **Actions → Tempestera alerts → Run workflow** on main. Without all
+three secrets, manual runs test the live feed and scheduled checks stay
+paused. With all secrets present, runs can send real alerts. The first
+snapshot is silent. GitHub schedules checks every five minutes and may delay
+or drop runs. Inactive public repos can have schedules disabled after 60 days.
+See [GitHub scheduling notes](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+
+Only encrypted state is cached. Runner jobs use the system Python cryptography
+package on Ubuntu 24.04. Cache eviction, a new token or a changed group starts
+a fresh baseline and discards queued messages. Missed checks, cache failures
+or interrupted runs may delay, miss or repeat an alert.

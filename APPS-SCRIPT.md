@@ -44,3 +44,12 @@ Run testMonitor in Apps Script to test simulated transitions and temporary
 storage, then check live TibiaData and Telegram access. It sends no messages.
 On the Triggers page, verify there is one time-based checkTempestera trigger.
 Check Executions for a completed time-driven run before retiring an old host.
+
+### Private lists
+
+Use WATCHLIST for general tracking and BOTTERS for an optional second list.
+Both properties accept commas or newlines. Matching ignores case and merges
+duplicates. Both lists get identical login and level alerts. Only the player
+name appears in the alert. Membership is chosen manually. Keep the lists in
+Script Properties and out of Git. Run testTrackedLogins to simulate logins
+for all configured names without sending any Telegram messages.

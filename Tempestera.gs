@@ -14,11 +14,16 @@ function config_() {
   const store = PropertiesService.getScriptProperties();
   const token = (store.getProperty('TELEGRAM_BOT_TOKEN') || '').trim();
   const group = (store.getProperty('TELEGRAM_CHAT_ID') || '').trim();
-  const names = [...new Set((store.getProperty('WATCHLIST') || '').split(/[,\n]/).map(keyOf).filter(k => k && k !== '[]'))];
+  const lists = ['WATCHLIST','BOTTERS'].map(k => store.getProperty(k) || '');
+  const labels = new Map();
+  for (const name of lists.join(',').split(/[,\n]/).map(n=>n.trim())) {
+    if (name && name !== '[]') labels.set(keyOf(name), name);
+  }
+  const names = [...labels.keys()];
   if (!/^\d+:[a-zA-Z0-9_-]+$/.test(token) || !/^-\d+$/.test(group) ||
       names.length > 100 || names.some(n => n.length > 40))
     throw Error('Check token, numeric group ID and watchlist (0 to 100 characters).');
-  return {store, token, group, names};
+  return {store, token, group, names, labels};
 }
 
 function fetch_(url, body) {
@@ -158,6 +163,7 @@ function run_(manual) {
     const old = load_(cfg.store);
     const s = advance_(old.group === cfg.group ? old : {},cfg.names,fetch_(API+'world/Tempestera'));
     s.group = cfg.group;
+    for (const k of cfg.names) if (!s.players[k].level) s.players[k].name = cfg.labels.get(k);
     for (const p of Object.values(s.players))
       for (const d of Object.keys(p.xp)) if (Number(d)<s.day-30) delete p.xp[d];
     try { xpStep_(s); } catch (_) { console.warn('Will retry XP scan next run'); }
@@ -244,4 +250,21 @@ function testMonitor() {
     props.getKeys().filter(k=>k.startsWith(prefix)).forEach(k=>props.deleteProperty(k));
   }
   verifyTempestera();
+}
+
+function testTrackedLogins() {
+  const cfg = config_();
+  const targets = [...cfg.labels.values()];
+  if (!targets.length) throw Error('No tracked players');
+  const fake = (prev,rows,n) => advance_(prev,cfg.names,{
+    information:{timestamp:new Date(n*60000).toISOString()},
+    world:{name:'Tempestera',status:'online',players_online:rows.length,online_players:rows}});
+  const rows = targets.map(name=>({name,level:100}));
+  const first = fake({},[],1);
+  const login = fake(first,rows,2);
+  const repeat = fake(login,rows,3);
+  const expected = new Set(targets.map(n=>'"'+n+'" has just logged in!'));
+  if (repeat.queue.length!==expected.size || !repeat.queue.every(a=>expected.delete(a.text)) || expected.size)
+    throw Error('Login alert test failed');
+  console.log('Verified exact login text and duplicate suppression for '+targets.length+' tracked entries. No messages sent.');
 }

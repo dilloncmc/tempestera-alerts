@@ -68,3 +68,14 @@ test('empty configuration reports no names, with no fake players',()=>{
   assert.match(f.sent[0].text,/No characters on the watchlist yet/);
   assert.equal(Object.keys(f.api.load_(f.store).players).length,0);
 });
+
+test('Botters and general entries receive a single login per unique name',()=>{
+  const f=fixture();
+  f.store.setProperty('BOTTERS','Test Mage, TEST KNIGHT');
+  f.api.testTrackedLogins();
+  f.run(0);
+  const state=f.api.load_(f.store);
+  assert.deepEqual(Object.keys(state.players).sort(),['test knight','test mage']);
+  assert.equal(state.players['test mage'].name,'Test Mage');
+  assert.equal(f.sent.length,0);
+});

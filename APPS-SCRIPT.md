@@ -47,7 +47,7 @@ Check Executions for a completed time-driven run before retiring an old host.
 
 ### Private lists
 
-Use WATCHLIST for general tracking and BOTTERS for an optional second list.
+Use WATCHLIST for general tracking and BOTTERS and TRASHTALKER for additional manual lists.
 Both properties accept commas or newlines. Matching ignores case and merges
 duplicates. Both lists get identical login and level alerts. Only the player
 name appears in the alert. Membership is chosen manually. Keep the lists in
@@ -124,11 +124,11 @@ non-sending format and ranking check.
 
 Login, logout, death and level-up alerts start with [HUNTED] for WATCHLIST
 and synced guild members. Logout XP edits retain the original tag.
-An explicit BOTTERS entry takes priority. Overlaps generate one alert.
+TRASHTALKER takes priority over BOTTERS, then HUNTED. Manual entries stay tracked after leaving Vex. Overlaps generate one alert.
 
 Send **/online** or **/online@YourBotUsername** in the configured group
 for a compact Apps Script report. It lists only online characters under
-[HUNTED] and [BOTTERS], with level, observed duration,
+[HUNTED], [BOTTERS] and [TRASHTALKER], with level, observed duration,
 net session XP and average XP/hour. /online, /hunted and logout alerts divide net XP
 by observed session hours. Rates include losses, use the same estimates or level
 bounds as session XP, and require elapsed time. Delayed logout edits keep the
@@ -140,7 +140,7 @@ Daily XP totals are excluded. Sessions already underway show only the observed p
 The bot replies on the next successful poll. If nobody is online, it says so.
 Run testOnlineReport in the editor to check without posting.
 
-In Apps Script, /hunted lists [HUNTED] first and [BOTTERS] second. Each nonempty
+In Apps Script, /hunted lists [HUNTED], [BOTTERS] and [TRASHTALKER] in order. Each nonempty
 list starts a new message with online players first. Continued messages repeat
 the list name and online count. Online entries include net session XP and XP/hour
 above the 7-day and 30-day totals. Offline entries show the last observed
@@ -194,6 +194,7 @@ Use the group chat configured in Script Properties. Commands can include
 | Command | Access | Result |
 | --- | --- | --- |
 | /addhunted Name | Group admins | Add or move a verified character to WATCHLIST |
+| /addtrashtalker Name | Group admins | Add or move a verified character to TRASHTALKER |
 | /addbotter Name | Group admins | Add or move a verified character to BOTTERS |
 | /remove Name | Group admins | Remove both manual entries. Guild sync still applies |
 | /player Name | Group | Detailed tracked character report |

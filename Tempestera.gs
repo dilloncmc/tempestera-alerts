@@ -10,7 +10,7 @@ function install() {
     ScriptApp.newTrigger('checkTempestera').timeBased().everyMinutes(5).create();
 }
 
-// The guild cache is separate from both manually maintained lists.
+// The guild cache is separate from the manually maintained lists.
 function guildNames_(store, refresh) {
   const guild = (store.getProperty('GUILD_NAME') || '').trim();
   if (!guild) return [];
@@ -41,11 +41,14 @@ function guildNames_(store, refresh) {
   return previous.names;
 }
 
+const LIST_KEYS = ['WATCHLIST','BOTTERS','TRASHTALKER'];
+const LIST_TAGS = ['[HUNTED]','[BOTTERS]','[TRASHTALKER]'];
+
 function config_(refresh = false) {
   const store = PropertiesService.getScriptProperties();
   const token = (store.getProperty('TELEGRAM_BOT_TOKEN') || '').trim();
   const group = (store.getProperty('TELEGRAM_CHAT_ID') || '').trim();
-  const lists = ['WATCHLIST','BOTTERS'].map(k => store.getProperty(k) || '');
+  const lists = LIST_KEYS.map(k => store.getProperty(k) || '');
   const labels = new Map();
   for (const name of lists.join(',').split(/[,\n]/).map(n=>n.trim())) {
     if (name && name !== '[]') labels.set(keyOf(name), name);
@@ -60,7 +63,8 @@ function config_(refresh = false) {
       names.length > 100 || names.some(n => n.length > 40))
     throw Error('Check token, numeric group ID and watchlist (0 to 100 characters).');
   const botters = new Set(lists[1].split(/[,\n]/).map(keyOf).filter(Boolean));
-  return {store, token, group, names, labels, guild, members, botters};
+  const trashtalkers = new Set(lists[2].split(/[,\n]/).map(keyOf).filter(Boolean));
+  return {store, token, group, names, labels, guild, members, botters, trashtalkers};
 }
 
 function fetch_(url, body) {
@@ -126,15 +130,16 @@ function guildChanges_(previous, cfg) {
   return changes;
 }
 
-function playerTag_(key,botters) {
+function playerTag_(key,botters,trashtalkers) {
+  if (trashtalkers?.has(key)) return '[TRASHTALKER] ';
   return botters.has(key)?'[BOTTERS] ':'[HUNTED] ';
 }
 
-function loginText_(name,level,botters) {
-  return playerTag_(keyOf(name),botters)+'"'+name+'" has just logged in! (Level '+level+')';
+function loginText_(name,level,botters,trashtalkers) {
+  return playerTag_(keyOf(name),botters,trashtalkers)+'"'+name+'" has just logged in! (Level '+level+')';
 }
 
-function advance_(old, names, data, botters = new Set()) {
+function advance_(old, names, data, botters = new Set(), trashtalkers = new Set()) {
   const w = data.world, t = Date.parse(data.information.timestamp);
   if (w.name !== 'Tempestera' || w.status !== 'online' || !Number.isFinite(t) ||
       !Array.isArray(w.online_players) || w.players_online !== w.online_players.length)
@@ -151,7 +156,7 @@ function advance_(old, names, data, botters = new Set()) {
   // Upgrade pending alerts from before player tags were added.
   for (const item of queue) {
     if (!item.guild && item.text.startsWith('"')) {
-      const tag = playerTag_(item.key,botters);
+      const tag = playerTag_(item.key,botters,trashtalkers);
       item.text = tag+item.text;
       if (item.logout) item.logout.tag = tag;
     }
@@ -159,7 +164,7 @@ function advance_(old, names, data, botters = new Set()) {
   for (const k of names) {
     const prev = old.players && Object.prototype.hasOwnProperty.call(old.players,k) ? old.players[k] : null;
     const p = online.get(k);
-    const record = {tag:playerTag_(k,botters),name:p?.name || prev?.name || k, level:p?.level || null,
+    const record = {tag:playerTag_(k,botters,trashtalkers),name:p?.name || prev?.name || k, level:p?.level || null,
       since:p ? prev?.since || t : null, times:prev?.times || [], xp:prev?.xp || {},
       voc:vocation_(p?.vocation)||prev?.voc,world:prev?.world||'Tempestera',candidate:prev?.candidate,
       lastLevel:p?.level || prev?.level || prev?.lastLevel,
@@ -169,7 +174,7 @@ function advance_(old, names, data, botters = new Set()) {
       // Freeze the preceding session before the new login can supply any XP.
       const queued = queue.find(a=>a.key===k && a.logout && a.logout.end===prev.lastExit);
       const prior = lastSession_(prev,true,queued?.logout);
-      queue.push({key:k,text:loginText_(p.name,p.level,botters)+offlineDuration_(prev,t)+
+      queue.push({key:k,text:loginText_(p.name,p.level,botters,trashtalkers)+offlineDuration_(prev,t)+
         '\nLast session: '+prior});
     } else if (p && prev && p.level > prev.level) {
       queue.push({key:k,text:record.tag+'"'+p.name+'" has just reached level '+p.level+'!'});
@@ -518,9 +523,9 @@ function checkDeaths_(s,old,feed) {
 }
 
 function playerGroups_(cfg,s) {
-  const groups = new Map([['[HUNTED]',[]],['[BOTTERS]',[]]]);
+  const groups = new Map(LIST_TAGS.map(tag=>[tag,[]]));
   for (const [key,p] of Object.entries(s.players))
-    groups.get(playerTag_(key,cfg.botters).trim()).push(p);
+    groups.get(playerTag_(key,cfg.botters,cfg.trashtalkers).trim()).push(p);
 
   return groups;
 }
@@ -731,7 +736,7 @@ function testHuntedReport() {
   if (pages.some(page=>page.length>3500)) throw Error('Report page too long');
   for (const [key,p] of Object.entries(s.players)) {
     const matches=pages.filter(page=>page.includes('\n\n'+p.name+' — '));
-    if (matches.length!==1 || !matches[0].startsWith(playerTag_(key,cfg.botters)))
+    if (matches.length!==1 || !matches[0].startsWith(playerTag_(key,cfg.botters,cfg.trashtalkers)))
       throw Error('Report grouping failed');
     const entry=matches[0].split('\n\n'+p.name+' — ')[1].split('\n\n')[0];
     if (!entry.startsWith('Level '+reportLevel_(p)+' • ')) throw Error('Missing player level');
@@ -741,7 +746,7 @@ function testHuntedReport() {
         entry.includes('\nNet session XP: ')!==hasStats || entry.includes('\nXP/hour: ')!==hasStats)
       throw Error('Report session XP failed');
   }
-  for (const tag of ['[HUNTED]','[BOTTERS]']) {
+  for (const tag of LIST_TAGS) {
     const section=pages.filter(page=>page.startsWith(tag));
     if (/ • offline[\s\S]* • online ~/.test(section.join('\n'))) throw Error('Report order failed');
     if (section.length) console.log(section[0].split('\n')[0]+' across '+section.length+' message(s).');
@@ -770,7 +775,7 @@ function run_(manual) {
     old.roster = {guild, members:cfg.members};
     // Preserve transitions even if the separate world feed is down.
     if (changes.length || old.queue.length) save_(cfg.store,old);
-    const s = advance_(old,cfg.names,fetch_(API+'world/Tempestera'),cfg.botters);
+    const s = advance_(old,cfg.names,fetch_(API+'world/Tempestera'),cfg.botters,cfg.trashtalkers);
     s.roster = old.roster;
     s.group = cfg.group;
     for (const k of cfg.names) if (!s.players[k].level) s.players[k].name = cfg.labels.get(k);
@@ -818,12 +823,12 @@ function run_(manual) {
       const msg = u.message;
       if (!msg || String(msg.chat.id)!==cfg.group || msg.from?.is_bot ||
           Date.now()-msg.date*1000>3600000) continue;
-      const cmd = /^\/(hunted|online|addhunted|addbotter|remove|longsessions|status|player|guild|toponline|topxp|deaths)(?:@([a-z0-9_]+))?(?: +(.+))?$/i.exec((msg.text || '').trim());
+      const cmd = /^\/(hunted|online|addhunted|addbotter|addtrashtalker|remove|longsessions|status|player|guild|toponline|topxp|deaths)(?:@([a-z0-9_]+))?(?: +(.+))?$/i.exec((msg.text || '').trim());
       if (!cmd) continue;
       if (cmd[2] && !username) username = tg_(cfg,'getMe',{}).username.toLowerCase();
       if (cmd[2] && cmd[2].toLowerCase()!==username) continue;
       const action=cmd[1].toLowerCase(),arg=(cmd[3]||'').trim();
-      if (['addhunted','addbotter','remove'].includes(action)) {
+      if (['addhunted','addbotter','addtrashtalker','remove'].includes(action)) {
         if (Number.isFinite(msg.date) && msg.from?.id && u.update_id>=(old.offset||0))
           actions.push({msg,cmd:action,arg});
       } else if (action==='player'||action==='guild') requested.add(action+' '+arg);
@@ -913,13 +918,13 @@ function testTrackedLogins() {
   if (!targets.length) throw Error('No tracked players');
   const fake = (prev,rows,n) => advance_(prev,cfg.names,{
     information:{timestamp:new Date(n*60000).toISOString()},
-    world:{name:'Tempestera',status:'online',players_online:rows.length,online_players:rows}},cfg.botters);
+    world:{name:'Tempestera',status:'online',players_online:rows.length,online_players:rows}},cfg.botters,cfg.trashtalkers);
   const rows = targets.map(name=>({name,level:100}));
   const first = fake({},[],1);
   for (const p of Object.values(first.players)) p.offlineSince=first.time;
   const login = fake(first,rows,2);
   const repeat = fake(login,rows,3);
-  const expected = new Set(targets.map(n=>loginText_(n,100,cfg.botters)+'\nObserved offline for: ~0h 1m\nLast session: not recorded yet'));
+  const expected = new Set(targets.map(n=>loginText_(n,100,cfg.botters,cfg.trashtalkers)+'\nObserved offline for: ~0h 1m\nLast session: not recorded yet'));
   if (repeat.queue.length!==expected.size || !repeat.queue.every(a=>expected.delete(a.text)) || expected.size)
     throw Error('Login alert test failed');
   console.log('Verified exact login text and duplicate suppression for '+targets.length+' tracked entries. No messages sent.');
@@ -1019,7 +1024,7 @@ function validName_(n) {
 }
 
 function manualLists_(store) {
-  return ['WATCHLIST','BOTTERS'].map(k=>(store.getProperty(k)||'').split(/[,\n]/)
+  return LIST_KEYS.map(k=>(store.getProperty(k)||'').split(/[,\n]/)
     .map(n=>n.trim()).filter(n=>n && n!=='[]'));
 }
 
@@ -1027,7 +1032,7 @@ function writeLists_(store,lists) {
   const values={};
   lists.forEach((names,i)=>{
     const unique=new Map(names.map(n=>[keyOf(n),n]));
-    values[i?'BOTTERS':'WATCHLIST']=[...unique.values()].join(',');
+    values[LIST_KEYS[i]]=[...unique.values()].join(',');
   });
   store.setProperties(values);
 }
@@ -1056,7 +1061,7 @@ function identities_(cfg,old,profiles) {
       if (current.has(next) && old.roster)
         old.roster.members=old.roster.members.map(n=>keyOf(n)===prior?c.name:n);
       for (const a of old.queue) if (a.key===prior) a.key=next;
-      old.queue.push({key:next,text:playerTag_(prior,cfg.botters)+'"'+c.name+'" was formerly known as '+before+'.'});
+      old.queue.push({key:next,text:playerTag_(prior,cfg.botters,cfg.trashtalkers)+'"'+c.name+'" was formerly known as '+before+'.'});
       players.delete(prior); players.set(next,p); p.name=c.name;
       profiles.set(next,data);
       changed=true;
@@ -1074,7 +1079,7 @@ function identities_(cfg,old,profiles) {
       delete p.candidate;
       const item=cfg.labels.has(next) || prior && lists.flat().some(n=>keyOf(n)===next)
         ? {key:next} : {guild};
-      old.queue.push({...item,text:playerTag_(prior||next,cfg.botters)+'"'+c.name+'" transferred from '+world+' to '+c.world+'.'});
+      old.queue.push({...item,text:playerTag_(prior||next,cfg.botters,cfg.trashtalkers)+'"'+c.name+'" transferred from '+world+' to '+c.world+'.'});
       p.world=c.world;
     }
   }
@@ -1102,7 +1107,7 @@ function linkedText_(body,players) {
   if (!players || !body.text) return body;
   let text='',from=0;
   const entities=[];
-  const re=/^(?:\[(?:HUNTED|BOTTERS)\] )?"([^"\n]+)"|^([^\n]+?) — Level /gm;
+  const re=/^(?:\[(?:HUNTED|BOTTERS|TRASHTALKER)\] )?"([^"\n]+)"|^([^\n]+?) — Level /gm;
   let match;
   while ((match=re.exec(body.text))) {
     const name=match[1]||match[2],k=keyOf(name);
@@ -1155,11 +1160,11 @@ function changeWatch_(cfg,command,arg) {
     return 'Could not verify that exact character on Tempestera. No change.';
   const roster=new Set([...members,...lists.flat().map(keyOf),key]);
   if (roster.size>100) return 'Tracking limit reached. No change.';
-  const dest=command==='addbotter'?1:0;
+  const dest=command==='addtrashtalker'?2:command==='addbotter'?1:0;
   const next=lists.map(list=>list.filter(n=>keyOf(n)!==key));
   next[dest].push(c.name);
   writeLists_(cfg.store,next);
-  return (dest?'[BOTTERS] ':'[HUNTED] ')+c.name+' saved. Monitoring updates next check.';
+  return LIST_TAGS[dest]+' '+c.name+' saved. Monitoring updates next check.';
 }
 
 function adminCommands_(cfg,s,updates) {
@@ -1185,7 +1190,7 @@ function dashboardData() {
   if (!s.players || s.group!==store.getProperty('TELEGRAM_CHAT_ID').trim()) throw Error('No current snapshot');
   const rows=Object.entries(s.players).map(([k,p])=>({
     name:p.name,level:reportLevel_(p),voc:p.voc||'—',world:p.world||'Tempestera',
-    list:p.tag==='[BOTTERS] '?'Botters':'Hunted',online:!!p.level,
+    list:p.tag==='[TRASHTALKER] '?'Trashtalker':p.tag==='[BOTTERS] '?'Botters':'Hunted',online:!!p.level,
     minutes:p.level?Math.max(0,Math.floor((s.time-p.since)/60000)):null,
     offline:p.level?'':offlineText_(p,s.time).trim(),
     last:p.level?'':lastSession_(p),xp:gains_(p,s),login:p.lastLogin?utc(p.lastLogin)+' UTC':'Unknown',
@@ -1222,7 +1227,7 @@ const DASHBOARD_HTML = `<!doctype html>
 main{max-width:1110px;margin:auto;padding:38px 24px}header,section,nav,.top,.left,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 header,.top{justify-content:space-between}
 h1{font-size:clamp(28px,4vw,42px);line-height:1.1;margin:8px 0 12px;letter-spacing:-1.5px}#stamp,small,.muted{color:#9bafc7}
-section{margin:26px 0 24px;display:grid;grid-template-columns:repeat(4,1fr)}
+section{margin:26px 0 24px;display:grid;grid-template-columns:repeat(5,1fr)}
 article,details,.panel{border:1px solid #263448;background:#121c2b;border-radius:14px}
 article{padding:16px 20px;color:#a9bdd6}strong{display:block;font-size:32px;line-height:1.3;color:#edf4ff;font-variant-numeric:tabular-nums}
 .green,.on{color:#55e1b0}.amber{color:#ffc269}.blue{color:#89bbff}.pink{color:#ffa2bb}
@@ -1234,17 +1239,18 @@ summary::-webkit-details-marker{display:none}summary:after{content:'+';color:#9a
 summary:hover{background:#192639}.badge{font-size:11px;letter-spacing:1px;text-transform:uppercase;font-weight:700}
 b{overflow-wrap:anywhere}.detail{background:#0e1826;border-top:1px solid #263448;padding:16px 18px;display:grid;grid-template-columns:1fr 1fr;gap:16px;color:#bcd0e5;font-size:14px}
 .detail div{white-space:pre-line}a{color:#99c4ff;text-underline-offset:4px}.tools{grid-column:1/-1}.panel{padding:26px;text-align:center}
-footer{margin-top:25px;font-size:13px;color:#91a5bf}
-@media(max-width:710px){main{padding:24px 14px}section{grid-template-columns:1fr 1fr;gap:8px}article{padding:12px;font-size:13px}summary{grid-template-columns:1fr 1fr auto;gap:6px;padding:12px}summary b{grid-column:1/3}summary:after{display:none}.detail{grid-template-columns:1fr}input{flex-basis:100%}button,select{font-size:14px;padding:8px}}
+@media(max-width:960px){section{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:710px){main{padding:24px 14px}section{grid-template-columns:1fr 1fr;gap:8px}article:first-child{grid-column:1/-1}article{padding:12px;font-size:13px}summary{grid-template-columns:1fr 1fr auto;gap:6px;padding:12px}summary b{grid-column:1/3}summary:after{display:none}.detail{grid-template-columns:1fr}input{flex-basis:100%}button,select{font-size:14px;padding:8px}}
 #muteSound{min-width:132px}#muteSound[aria-pressed="true"]{color:#bed2ea;background:#162335;border-color:#334661}
 </style></head><body><main>
 <header><div><h1>Tempestera</h1>
 <div id="stamp" role="status">Loading the latest check…</div></div><div class="tools"><button id="muteSound" aria-pressed="false">Mute alerts</button><button id="refresh">↻ Refresh</button></div></header>
 <section><article>Online now<strong id="now" class="green">—</strong></article>
 <article>Hunted online<strong id="hun" class="blue">—</strong></article>
+<article>Trashtalker online<strong id="talk" class="amber">—</strong></article>
 <article>Botters online<strong id="bot" class="pink">—</strong></article>
 <article>Online 6h+<strong id="long" class="amber">—</strong></article></section>
-<nav aria-label="Roster filters"><button data-mode="All" aria-pressed="true">All</button><button data-mode="Online">Online</button><button data-mode="Hunted">Hunted</button><button data-mode="Botters">Botters</button><button data-mode="Long">6h+</button>
+<nav aria-label="Roster filters"><button data-mode="All" aria-pressed="true">All</button><button data-mode="Online">Online</button><button data-mode="Hunted">Hunted</button><button data-mode="Botters">Botters</button><button data-mode="Trashtalker">Trashtalker</button><button data-mode="Long">6h+</button>
 <input type="search" id="q" aria-label="Search players" placeholder="Name or vocation">
 <select id="sort" aria-label="Sort players"><option>Online first</option><option>Level</option><option>Name</option></select></nav>
 <div id="count" class="muted"></div><div id="rows"></div>
@@ -1365,6 +1371,7 @@ function draw(){
   const rows=snapshot.rows,live=rows.filter(r=>r.online);
   el('now').textContent=live.length+' / '+rows.length;
   el('hun').textContent=live.filter(r=>r.list==='Hunted').length;
+  el('talk').textContent=live.filter(r=>r.list==='Trashtalker').length;
   el('bot').textContent=live.filter(r=>r.list==='Botters').length;
   el('long').textContent=live.filter(r=>r.minutes>=360).length;
   const query=el('q').value.toLowerCase().trim(),sort=el('sort').value;
@@ -1379,7 +1386,7 @@ function draw(){
   for(const r of visible){
     const d=make('details'),line=make('summary'),detail=make('div','','detail');
     d.dataset.name=r.name;d.open=opened.has(r.name);
-    line.append(make('b',r.name),make('span',r.list,'badge '+(r.list==='Hunted'?'blue':'pink')),
+    line.append(make('b',r.name),make('span',r.list,'badge '+(r.list==='Hunted'?'blue':r.list==='Trashtalker'?'amber':'pink')),
       make('span','Lv. '+r.level+' · '+r.voc,'muted'),make('span',r.online?'● Online':r.world!=='Tempestera'?r.world:'Offline',r.online?'on':'muted'),
       make('span',r.online?Math.floor(r.minutes/60)+'h '+r.minutes%60+'m':(r.offline.split('\\n')[1]||'').split(': ').pop(),r.minutes>=360?'amber':'muted'));
     detail.append(make('div','Last login: '+r.login+'\\n'+(r.online?'Online since approximately '+new Date(snapshot.time-r.minutes*60000).toISOString().slice(0,16).replace('T',' ')+' UTC':r.offline)),

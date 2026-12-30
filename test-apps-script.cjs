@@ -744,3 +744,30 @@ test('web release includes sound and excludes bot entry points',()=>{
   assert.ok(code.includes('id="muteSound"'));
   assert.doesNotMatch(code,/youtube|ytLogin|testSound|soundBox|<iframe/i);
 });
+
+test('manual trashtalkers keep their tag and session after leaving the guild',()=>{
+  const f=fixture(), feed=guildFeed(f);
+  f.store.setProperties({WATCHLIST:'Manual',BOTTERS:'Archer',TRASHTALKER:'Test Knight,Other'});
+  feed(['Test Knight','Other','Guildmate']);f.run(0);f.run(50);
+  assert.equal(f.sent.filter(m=>m.text.startsWith('[TRASHTALKER] "Test Knight" has just logged in')).length,1);
+  const start=f.api.load_(f.store).players['test knight'].since;
+  feed(['Guildmate']);f.run(51);
+  const s=f.api.load_(f.store), cfg=f.api.config_();
+  assert.equal(s.players['test knight'].since,start);
+  assert.equal(s.players.other.tag,'[TRASHTALKER] ');
+  assert.ok(f.sent.some(m=>m.text.startsWith('[TRASHTALKER] "Test Knight" has just reached level 51')));
+  assert.match(f.api.onlinePages_(cfg,s,new Map()).join('\n'),/\[TRASHTALKER\] • 1 online/);
+  assert.match(f.api.reportPages_(cfg,s,new Map()).join('\n'),/\[TRASHTALKER\] • 1\/2 online/);
+  assert.equal(f.api.dashboardData().rows.filter(r=>r.list==='Trashtalker').length,2);
+  f.run(0);
+  assert.ok(f.sent.some(m=>m.text.startsWith('[TRASHTALKER] "Test Knight" has just logged out')));
+});
+test('adding a trashtalker moves a manual entry and preserves other lists',()=>{
+  const f=fixture();
+  f.store.setProperties({BOTTERS:'Archer',TRASHTALKER:'Other'});
+  f.api.fetch_=()=>({character:{character:{name:'Test Knight',world:'Tempestera'}}});
+  assert.match(f.api.changeWatch_(f.api.config_(),'addtrashtalker','Test Knight'),/^\[TRASHTALKER\]/);
+  assert.equal(f.store.getProperty('TRASHTALKER'),'Other,Test Knight');
+  assert.equal(f.store.getProperty('WATCHLIST'),'');
+  assert.equal(f.store.getProperty('BOTTERS'),'Archer');
+});

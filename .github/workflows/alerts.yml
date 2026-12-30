@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '2-57/5 * * * *'
   workflow_dispatch:
+    inputs:
+      report:
+        description: Send the hunted login report to the configured Telegram group
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +38,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SEND_REPORT: ${{ inputs.report }}
           WATCHLIST: ${{ secrets.WATCHLIST }}
         run: /usr/bin/python3 runner.py
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5

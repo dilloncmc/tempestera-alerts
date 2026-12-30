@@ -79,3 +79,60 @@ test('Botters and general entries receive a single login per unique name',()=>{
   assert.equal(state.players['test mage'].name,'Test Mage');
   assert.equal(f.sent.length,0);
 });
+
+function guildFeed(f) {
+  const simple = f.api.fetch_;
+  f.store.setProperty('GUILD_NAME','Example');
+  let time = 0;
+  return (names,changes={},stamp=++time)=>{
+    f.api.fetch_=(url,body)=>{
+      if (!url.includes('/guild/')) return simple(url,body);
+      if (!names) throw Error('offline');
+      return {information:{timestamp:new Date(stamp*1000).toISOString()},
+        guild:{world:'Tempestera',name:'Example',members_total:names.length,
+          members:names.map(name=>({name})), ...changes}};
+    };
+  };
+}
+
+test('guild membership follows the feed without changing manual lists',()=>{
+  const f=fixture(), feed=guildFeed(f);
+  f.store.setProperty('BOTTERS','Test Archer');
+  feed(['Old Mage','test knight','TEST ARCHER']);
+  f.run(0);
+  feed(['New Mage']);
+  f.run(50);
+  assert.deepEqual(Object.keys(f.api.load_(f.store).players).sort(),['new mage','test archer','test knight']);
+  assert.equal(f.store.getProperty('WATCHLIST'),'Test Knight');
+  assert.equal(f.store.getProperty('BOTTERS'),'Test Archer');
+  assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" has just logged in!']);
+});
+
+test('guild-only joiners start silently and departed members lose pending alerts',()=>{
+  const f=fixture(), feed=guildFeed(f);
+  f.store.setProperty('WATCHLIST','[]');
+  feed(['Visitor']); f.run(0);
+  feed(['Test Knight']); f.run(50);
+  assert.equal(f.sent.length,0);
+  f.run(0);f.run(51);
+  assert.equal(f.sent.length,1);
+  const s=f.api.load_(f.store);
+  s.queue.push({key:'test knight',text:'obsolete'});f.api.save_(f.store,s);
+  feed(['Visitor']);f.run(52);
+  assert.equal(f.sent.length,1);
+  assert.equal(f.api.load_(f.store).players['test knight'],undefined);
+});
+
+test('outages, incomplete, duplicate, stale and wrong-world rosters keep prior history',()=>{
+  const f=fixture(), feed=guildFeed(f);
+  f.store.setProperty('WATCHLIST','[]');
+  feed(['Test Knight']);f.run(40);
+  const initial=f.store.getProperty('GUILD_CACHE');
+  for(const args of [[null],[[]],[['X'],{members_total:2}],[['X','x']],[['X'],{world:'Other'}],
+    [['X'],{name:'Other'}],[['X'],{},0]]) {
+    feed(...args);f.run(40);
+    assert.equal(f.store.getProperty('GUILD_CACHE'),initial);
+  }
+  f.run(41);
+  assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" has just reached level 41!']);
+});

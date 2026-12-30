@@ -5,12 +5,43 @@ const utc = t => new Date(t).toISOString().slice(0,16).replace('T',' ');
 const keyOf = name => name.trim().toLowerCase();
 
 function install() {
-  config_();
+  config_(true);
   if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'checkTempestera'))
     ScriptApp.newTrigger('checkTempestera').timeBased().everyMinutes(5).create();
 }
 
-function config_() {
+// The guild cache is separate from both manually maintained lists.
+function guildNames_(store, refresh) {
+  const guild = (store.getProperty('GUILD_NAME') || '').trim();
+  if (!guild) return [];
+  const cached = JSON.parse(store.getProperty('GUILD_CACHE') || 'null');
+  const previous = cached && cached.guild === keyOf(guild) ? cached : null;
+  if (refresh) {
+    try {
+      const response = fetch_(API+'guild/'+encodeURIComponent(guild));
+      const data = response.guild;
+      const stamp = Date.parse(response.information.timestamp);
+      if (data.world !== 'Tempestera' || keyOf(data.name) !== keyOf(guild) ||
+          !Number.isFinite(stamp) || (previous && stamp < previous.stamp) ||
+          !Array.isArray(data.members) || !data.members.length ||
+          data.members.length !== data.members_total) throw Error('Invalid guild response');
+      const names = data.members.map(m => m.name.trim());
+      if (names.some(n => !n || n.length > 40 || /[,\r\n]/.test(n)) ||
+          new Set(names.map(keyOf)).size !== names.length) throw Error('Invalid member list');
+      const next = {guild:keyOf(guild), stamp, names};
+      if (!previous || stamp !== previous.stamp)
+        store.setProperty('GUILD_CACHE',JSON.stringify(next));
+      else return previous.names;
+      return names;
+    } catch (_) {
+      console.warn('Guild sync unavailable. Retaining the last verified roster.');
+    }
+  }
+  if (!previous) throw Error('Guild needs a valid initial sync');
+  return previous.names;
+}
+
+function config_(refresh = false) {
   const store = PropertiesService.getScriptProperties();
   const token = (store.getProperty('TELEGRAM_BOT_TOKEN') || '').trim();
   const group = (store.getProperty('TELEGRAM_CHAT_ID') || '').trim();
@@ -18,6 +49,9 @@ function config_() {
   const labels = new Map();
   for (const name of lists.join(',').split(/[,\n]/).map(n=>n.trim())) {
     if (name && name !== '[]') labels.set(keyOf(name), name);
+  }
+  for (const name of guildNames_(store,refresh)) {
+    if (!labels.has(keyOf(name))) labels.set(keyOf(name),name);
   }
   const names = [...labels.keys()];
   if (!/^\d+:[a-zA-Z0-9_-]+$/.test(token) || !/^-\d+$/.test(group) ||
@@ -159,7 +193,7 @@ function run_(manual) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return;
   try {
-    const cfg = config_();
+    const cfg = config_(true);
     const old = load_(cfg.store);
     const s = advance_(old.group === cfg.group ? old : {},cfg.names,fetch_(API+'world/Tempestera'));
     s.group = cfg.group;
@@ -267,4 +301,19 @@ function testTrackedLogins() {
   if (repeat.queue.length!==expected.size || !repeat.queue.every(a=>expected.delete(a.text)) || expected.size)
     throw Error('Login alert test failed');
   console.log('Verified exact login text and duplicate suppression for '+targets.length+' tracked entries. No messages sent.');
+}
+
+
+function verifyGuildSync() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) throw Error('Monitor busy');
+  try {
+    const cfg = config_(true);
+    const names = guildNames_(cfg.store,false);
+    const state = load_(cfg.store);
+    const tracked = Object.keys(state.players || {});
+    const matches = tracked.length===cfg.names.length && tracked.every(k=>cfg.labels.has(k));
+    console.log('Guild members: '+names.length+'. Unique players: '+cfg.names.length+
+      '. Saved monitor matches: '+matches+'.');
+  } finally { lock.releaseLock(); }
 }

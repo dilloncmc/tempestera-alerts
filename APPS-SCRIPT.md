@@ -53,3 +53,19 @@ duplicates. Both lists get identical login and level alerts. Only the player
 name appears in the alert. Membership is chosen manually. Keep the lists in
 Script Properties and out of Git. Run testTrackedLogins to simulate logins
 for all configured names without sending any Telegram messages.
+
+### Automatic guild tracking
+
+Set GUILD_NAME in Script Properties to a guild on Tempestera. Every five-minute
+check merges all current members (including offline members) into tracking.
+Do not copy the guild roster into WATCHLIST. Both manual lists take precedence
+when someone leaves. Clear GUILD_NAME to stop automatic guild tracking.
+
+The first observation of a new member is silent. A member who leaves and has
+no manual entry drops out of alerts and reports, including queued alerts and
+saved session and XP history. Changes take effect when TibiaData returns an
+updated roster. On incomplete, empty, older or failed responses the last
+valid roster stays in effect. If no roster has been saved, the check waits
+for valid data. GUILD_CACHE is maintained by the script. Leave it untouched.
+The combined limit is 100 unique players. Run verifyGuildSync to check counts
+and compare the saved monitor with the roster without sending a message.

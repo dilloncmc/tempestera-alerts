@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import bot
+import hunted
 
 CACHE = Path("monitor.enc")
 
@@ -20,7 +21,8 @@ def cipher_for(token, group):
 def run():
     token, group, raw = (os.getenv(k, "").strip() for k in
                          ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "WATCHLIST"))
-    names = {s.strip().casefold() for s in re.split(r"[,\r\n]", raw) if s.strip()}
+    labels = {s.strip().casefold(): s.strip() for s in re.split(r"[,\r\n]", raw) if s.strip()}
+    names = set(labels)
     if not (token and group and names):
         print("Monitoring paused. Set TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID and WATCHLIST.")
         if os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch":
@@ -39,14 +41,16 @@ def run():
         except InvalidToken:
             print("Cache key changed or data invalid. Starting silently.")
     stamp, players = bot.snapshot(bot.request(bot.WORLD))
-    if stamp <= old.get("timestamp", 0):
+    if stamp < old.get("timestamp", 0):
         return
-    state = bot.advance(old, stamp, players, names)
+    state = bot.advance({**old, "timestamp": 0}, stamp, players, names)
+    hunted.record(old, state, stamp, names)
     try:
         # bot.flush checkpoints to state.json on this ephemeral runner only.
         bot.flush(state, names, {"token": token, "chat_id": group})
+        hunted.handle(token, group, state, labels, stamp, os.getenv("SEND_REPORT") == "true")
     finally:
-        if old.get("levels") != state["levels"] or old.get("pending") != state["pending"]:
+        if any(old.get(k) != v for k, v in state.items() if k != "timestamp"):
             CACHE.write_bytes(cipher.encrypt(json.dumps(state).encode()))
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as out:
                 print("changed=yes", file=out)

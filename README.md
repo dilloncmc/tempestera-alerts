@@ -62,3 +62,26 @@ Only encrypted state is cached. Runner jobs use the system Python cryptography
 package on Ubuntu 24.04. Cache eviction, a new token or a changed group starts
 a fresh baseline and discards queued messages. Missed checks, cache failures
 or interrupted runs may delay, miss or repeat an alert.
+
+### Hunted report
+
+In the configured Telegram group, send **/hunted** or **/hunted@YourBotUsername**.
+Any member can request the full list. Only use a group where everyone should
+see it. The next hosted check combines requests into one report and ignores
+commands older than an hour. Use a dedicated bot without a webhook or another
+getUpdates consumer. Local Start.cmd only sends login and level alerts.
+
+Alternatively select **Actions → Tempestera alerts → Run workflow**, check
+**Send the hunted login report** and run on main. Both paths send to the
+same group. The shared workflow serializes checks and reports.
+
+Reports include online status on Tempestera, observed time online, latest
+known login, and up to ten observed offline-to-online transitions per name
+in UTC. Already online at startup counts as first seen, not as a new login.
+Short gaps can go undetected. The encrypted cache holds this history, so
+eviction, credential changes or removing a name can erase it.
+
+Reports request character data by name from TibiaData. If a record is
+unavailable, the bot falls back to an observed login or shows unknown.
+It stops extra lookups after three failures or about a minute, and still
+lists every tracked name. Activity and reports are never printed to run logs.

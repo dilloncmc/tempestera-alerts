@@ -90,6 +90,7 @@ class Hosted(unittest.TestCase):
         import tempfile
         from pathlib import Path
         import runner
+        telegram.return_value = []
         if not importlib.util.find_spec("cryptography"):
             self.skipTest("Hosted runner requires cryptography")
         with tempfile.TemporaryDirectory() as folder:
@@ -102,6 +103,57 @@ class Hosted(unittest.TestCase):
                     snapshot.return_value = stamp, online
                     runner.run()
                     self.assertNotIn(b"knight", cache.read_bytes().lower())
-                self.assertEqual([call.kwargs["text"] for call in telegram.call_args_list],
+                self.assertEqual([call.kwargs["text"] for call in telegram.call_args_list if call.args[1] == "sendMessage"],
                                  ['"Test Knight" has just logged in!',
                                   '"Test Knight" has just reached level 51!'])
+
+class Hunted(unittest.TestCase):
+    @patch("bot.telegram")
+    def test_group_and_target(self, api):
+        import hunted
+        import time
+        def update(i, group, text):
+            return dict(update_id=i, message=dict(chat=dict(id=group), text=text, date=time.time()))
+        api.side_effect = [[update(1, -2, "/hunted"), update(2, -1, "/hunted@other")],
+                           {"username": "Demo"}, [update(3, -1, "/hunted@demo")],
+                           {"username": "Demo"}, []]
+        self.assertEqual(hunted.commands("token", "-1", 0), (False, 3))
+        self.assertEqual(hunted.commands("token", "-1", 3), (True, 4))
+        self.assertEqual(hunted.commands("token", "-1", 4), (False, 4))
+        self.assertEqual(api.call_args.kwargs["offset"], 4)
+
+    def test_history(self):
+        import hunted
+        state = {}
+        for stamp in range(1, 27):
+            old = state
+            state = {"levels": {"knight": 10 if stamp % 2 else None}}
+            hunted.record(old, state, stamp, {"knight"})
+            if stamp == 1:
+                self.assertEqual(state["history"]["knight"], [])
+        self.assertEqual(state["history"]["knight"], list(range(7, 26, 2)))
+        self.assertEqual(state["since"], {})
+
+    @patch("hunted.time.sleep")
+    @patch("hunted.last_login", return_value=None)
+    def test_report_pages(self, lookup, sleep):
+        import hunted
+        labels = {str(i): f"Knight {i}" for i in range(40)}
+        state = dict(levels={"0": 10}, since={"0": 60}, history={k: list(range(10)) for k in labels})
+        pages = list(hunted.reports(state, labels, 3720))
+        self.assertGreater(len(pages), 1)
+        self.assertTrue(all(len(page) <= 3500 for page in pages))
+        self.assertIn("observed ~1h 1m", pages[0])
+        self.assertEqual("".join(pages).count("offline"), 39)
+        self.assertIn("Last login (observed)", pages[0])
+
+    @patch("hunted.commands", return_value=(False, 2))
+    @patch("hunted.time.sleep")
+    @patch("hunted.last_login", return_value=3600)
+    @patch("bot.telegram")
+    def test_manual(self, send, lookup, sleep, commands):
+        import hunted
+        state = dict(offset=0, levels={}, since={}, history={})
+        hunted.handle("token", "-1", state, {"k": "Knight"}, 7200, True)
+        self.assertIn("Last login (TibiaData): 1970-01-01 01:00", send.call_args.kwargs["text"])
+        self.assertEqual(state["offset"], 2)

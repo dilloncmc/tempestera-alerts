@@ -105,7 +105,9 @@ test('guild membership follows the feed without changing manual lists',()=>{
   assert.deepEqual(Object.keys(f.api.load_(f.store).players).sort(),['new mage','test archer','test knight']);
   assert.equal(f.store.getProperty('WATCHLIST'),'Test Knight');
   assert.equal(f.store.getProperty('BOTTERS'),'Test Archer');
-  assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" has just logged in!']);
+  assert.deepEqual(f.sent.map(m=>m.text),['"New Mage" has joined Example!',
+    '"Old Mage" has left Example!', '"test knight" has left Example!',
+    '"TEST ARCHER" has left Example!', '"Test Knight" has just logged in!']);
 });
 
 test('guild-only joiners start silently and departed members lose pending alerts',()=>{
@@ -113,13 +115,13 @@ test('guild-only joiners start silently and departed members lose pending alerts
   f.store.setProperty('WATCHLIST','[]');
   feed(['Visitor']); f.run(0);
   feed(['Test Knight']); f.run(50);
-  assert.equal(f.sent.length,0);
+  assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" has joined Example!', '"Visitor" has left Example!']);
   f.run(0);f.run(51);
-  assert.equal(f.sent.length,1);
+  assert.equal(f.sent.length,3);
   const s=f.api.load_(f.store);
   s.queue.push({key:'test knight',text:'obsolete'});f.api.save_(f.store,s);
   feed(['Visitor']);f.run(52);
-  assert.equal(f.sent.length,1);
+  assert.deepEqual(f.sent.slice(3).map(m=>m.text),['"Visitor" has joined Example!', '"Test Knight" has left Example!']);
   assert.equal(f.api.load_(f.store).players['test knight'],undefined);
 });
 
@@ -135,4 +137,34 @@ test('outages, incomplete, duplicate, stale and wrong-world rosters keep prior h
   }
   f.run(41);
   assert.deepEqual(f.sent.map(m=>m.text),['"Test Knight" has just reached level 41!']);
+});
+
+test('no initial, reordered, case-only or repeated announcements',()=>{
+  const f=fixture(), feed=guildFeed(f);
+  feed(['One','Two']);f.run(0);
+  feed(['two','ONE']);f.run(0);
+  assert.equal(f.sent.length,0);
+  feed(['Two','Three']);f.run(0);f.run(0);
+  assert.deepEqual(f.sent.map(m=>m.text),['"Three" has joined Example!', '"ONE" has left Example!']);
+  f.api.testGuildAlerts();
+});
+
+test('departure survives failed delivery and recovery without a tracked player',()=>{
+  const f=fixture(), feed=guildFeed(f);
+  feed(['One','Two']);f.run(0);
+  feed(['One']);
+  const send=f.api.tg_;
+  f.api.tg_=()=>{throw Error('offline')};
+  assert.throws(()=>f.run(0));
+  f.api.tg_=send;
+  f.run(0);f.run(0);
+  assert.deepEqual(f.sent.map(m=>m.text),['"Two" has left Example!']);
+});
+
+test('roster changes during world outage are queued in order',()=>{
+  const f=fixture(), feed=guildFeed(f);
+  feed(['One']);f.run(0);
+  feed(['One','Two']);assert.throws(()=>f.run(-1));
+  feed(['One']);f.run(0);f.run(0);
+  assert.deepEqual(f.sent.map(m=>m.text),['"Two" has joined Example!', '"Two" has left Example!']);
 });

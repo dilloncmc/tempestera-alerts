@@ -69,3 +69,13 @@ valid roster stays in effect. If no roster has been saved, the check waits
 for valid data. GUILD_CACHE is maintained by the script. Leave it untouched.
 The combined limit is 100 unique players. Run verifyGuildSync to check counts
 and compare the saved monitor with the roster without sending a message.
+
+### Guild notifications
+
+The first valid roster is saved silently. Each subsequent confirmed change
+queues one Telegram message per joining or departing member, even when that
+character is also tracked manually. Reordering and capitalization alone
+do not trigger alerts. The bot compares names, so a rename can appear as a
+departure and a join. Changes between polls may be missed. Run testGuildAlerts
+after the first check to verify the saved baseline and simulated alerts
+without posting to Telegram.

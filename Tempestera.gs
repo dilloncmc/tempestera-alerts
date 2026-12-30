@@ -50,14 +50,16 @@ function config_(refresh = false) {
   for (const name of lists.join(',').split(/[,\n]/).map(n=>n.trim())) {
     if (name && name !== '[]') labels.set(keyOf(name), name);
   }
-  for (const name of guildNames_(store,refresh)) {
+  const guild = (store.getProperty('GUILD_NAME') || '').trim();
+  const members = guildNames_(store,refresh);
+  for (const name of members) {
     if (!labels.has(keyOf(name))) labels.set(keyOf(name),name);
   }
   const names = [...labels.keys()];
   if (!/^\d+:[a-zA-Z0-9_-]+$/.test(token) || !/^-\d+$/.test(group) ||
       names.length > 100 || names.some(n => n.length > 40))
     throw Error('Check token, numeric group ID and watchlist (0 to 100 characters).');
-  return {store, token, group, names, labels};
+  return {store, token, group, names, labels, guild, members};
 }
 
 function fetch_(url, body) {
@@ -103,6 +105,25 @@ function load_(store) {
   return JSON.parse(Utilities.newBlob(Utilities.base64Decode(encoded)).getDataAsString());
 }
 
+// Compare guild membership independently of manual tracking and online status.
+// Keep the baseline with the delivery queue, separate from the API cache.
+function guildChanges_(previous, cfg) {
+  const guild = keyOf(cfg.guild);
+  if (!guild || !previous || previous.guild !== guild) return [];
+  const before = new Set(previous.members.map(keyOf));
+  const after = new Set(cfg.members.map(keyOf));
+  const changes = [];
+  for (const name of cfg.members) {
+    if (!before.has(keyOf(name)))
+      changes.push({guild, text:'"'+name+'" has joined '+cfg.guild+'!'});
+  }
+  for (const name of previous.members) {
+    if (!after.has(keyOf(name)))
+      changes.push({guild, text:'"'+name+'" has left '+cfg.guild+'!'});
+  }
+  return changes;
+}
+
 function advance_(old, names, data) {
   const w = data.world, t = Date.parse(data.information.timestamp);
   if (w.name !== 'Tempestera' || w.status !== 'online' || !Number.isFinite(t) ||
@@ -116,7 +137,7 @@ function advance_(old, names, data) {
     online.set(k,p);
   }
   const players = Object.create(null);
-  const queue = (old.queue || []).filter(a => names.includes(a.key));
+  const queue = (old.queue || []).filter(a => a.guild || names.includes(a.key));
   for (const k of names) {
     const prev = old.players && Object.prototype.hasOwnProperty.call(old.players,k) ? old.players[k] : null;
     const p = online.get(k);
@@ -194,8 +215,16 @@ function run_(manual) {
   if (!lock.tryLock(1000)) return;
   try {
     const cfg = config_(true);
-    const old = load_(cfg.store);
-    const s = advance_(old.group === cfg.group ? old : {},cfg.names,fetch_(API+'world/Tempestera'));
+    const saved = load_(cfg.store);
+    const old = saved.group === cfg.group ? saved : {};
+    const guild = keyOf(cfg.guild);
+    const changes = guildChanges_(old.roster,cfg);
+    old.queue = (old.queue || []).filter(a => !a.guild || a.guild === guild).concat(changes);
+    old.roster = {guild, members:cfg.members};
+    // Preserve transitions even if the separate world feed is down.
+    if (changes.length) save_(cfg.store,old);
+    const s = advance_(old,cfg.names,fetch_(API+'world/Tempestera'));
+    s.roster = old.roster;
     s.group = cfg.group;
     for (const k of cfg.names) if (!s.players[k].level) s.players[k].name = cfg.labels.get(k);
     for (const p of Object.values(s.players))
@@ -316,4 +345,21 @@ function verifyGuildSync() {
     console.log('Guild members: '+names.length+'. Unique players: '+cfg.names.length+
       '. Saved monitor matches: '+matches+'.');
   } finally { lock.releaseLock(); }
+}
+
+function testGuildAlerts() {
+  const cfg = config_();
+  const saved = load_(cfg.store);
+  const baseline = {guild:'example', members:['Existing','Leaving']};
+  const sample = {guild:'Example', members:['existing','Joining']};
+  const messages = guildChanges_(baseline,sample).map(a=>a.text);
+  if (messages.length!==2 || messages[0]!=='"Joining" has joined Example!' ||
+      messages[1]!=='"Leaving" has left Example!' ||
+      guildChanges_(null,sample).length ||
+      guildChanges_({guild:'example',members:sample.members},sample).length)
+    throw Error('Guild notification test failed');
+  if (!saved.roster || saved.roster.guild!==keyOf(cfg.guild) || guildChanges_(saved.roster,cfg).length)
+    throw Error('Guild baseline not synchronized');
+  console.log('Join, leave and duplicate tests passed. Saved roster: '+saved.roster.members.length+
+    '. Pending guild notices: '+saved.queue.filter(a=>a.guild).length+'. No messages sent.');
 }

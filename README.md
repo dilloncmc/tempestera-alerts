@@ -96,6 +96,10 @@ list starts a new message with online players first. Continued messages repeat
 the list name and online count. Online entries include net session XP and XP/hour
 above the 7-day and 30-day totals. Offline entries show the last observed
 session duration, net XP and XP/hour. Older records may have only duration.
+Each offline entry includes the last detected logout in UTC and estimated
+time offline at the latest world check. If no logout was observed, the bot
+shows how long it has seen the player offline. A later profile login resets
+that observation if an entire session occurred between checks.
 The /hunted report shows the world feed level while online and the character
 profile level while offline. Failed lookups show the last known level or unknown.
 Login and logout alerts use the first and last levels observed online in that session.

@@ -493,7 +493,7 @@ test('/hunted shares active XP samples with /online and keeps offline history se
     assert.match(text,/Net session XP: \+1,500 \(estimate\)\nXP\/hour: \+3,000 \(estimate\)/);
   for(const text of [botters,online])
     assert.match(text,/observed only\)\nNet session XP: ±.*\nXP\/hour: ±/);
-  assert.match(hunted,/C — Level unknown • offline\nLast session: not recorded yet\n7d XP: \+400 • 30d XP: \+400/);
+  assert.match(hunted,/C — Level unknown • offline\nLast logout: not recorded yet\nObserved offline for: unknown\nLast session: not recorded yet\n7d XP: \+400 • 30d XP: \+400/);
   assert.doesNotMatch(hunted.split('C — Level unknown • offline')[1],/session XP|XP\/hour/);
 });
 
@@ -538,4 +538,24 @@ test('offline profile levels never create sessions and failed refreshes label ca
   f.run(86);f.run(0);
   assert.match(f.sent.at(-1).text,/logged out! \(Level 86\)/);
   assert.match(page(),/Level 1 • offline/);
+});
+
+test('offline time uses UTC transitions, rolls over days and resets after relogin',()=>{
+  const f=sessionFixture();
+  const page=()=>f.api.reportPages_(f.api.config_(),f.api.load_(f.store),new Map())[0];
+  f.step(0,0);f.step(10,0);
+  assert.match(page(),/Last logout: not recorded yet\nObserved offline for: ~0h 10m/);
+  f.step(15,60);f.step(30,0);
+  assert.match(page(),/Last logout: 2026-12-30 00:30 UTC \(observed\)\nOffline for: under 1m/);
+  f.step(1535,0);
+  assert.match(page(),/Offline for: ~1d 1h 5m/);
+  f.step(1540,61);assert.doesNotMatch(page(),/Last logout|Offline for/);
+  f.step(1545,0);f.step(1550,0);
+  assert.match(page(),/Last logout: 2026-12-31 01:45 UTC \(observed\)\nOffline for: ~0h 5m/);
+});
+test('a newer profile login invalidates an older logout and session',()=>{
+  const api=fixture().api;
+  const p={lastLogin:5000,lastExit:1000,lastSession:'old',offlineSince:60000};
+  assert.match(api.offlineText_(p,180000),/not recorded yet\nObserved offline for: ~0h 2m/);
+  assert.equal(api.lastSession_(p),'not recorded yet');
 });

@@ -246,6 +246,7 @@ function logoutText_(session,total,final) {
 }
 
 function lastSession_(p) {
+  if (p.lastLogin>p.lastExit) return 'not recorded yet';
   if (p.lastSession) return p.lastSession;
   const edit=p.pendingEdit;
   if (edit && edit.end===p.lastExit) return completedSession_(edit,edit.total,edit.final);
@@ -573,6 +574,23 @@ function testOnlineReport() {
   console.log('Online report passed for '+online.length+' online out of '+Object.keys(s.players).length+'. No messages sent.');
 }
 
+function knownExit_(p,now) {
+  return Number.isFinite(p.lastExit) && p.lastExit<=now && !(p.lastLogin>p.lastExit);
+}
+
+function offlineText_(p,now) {
+  const known=knownExit_(p,now);
+  const start=known ? p.lastExit : p.offlineSince;
+  const last=known ? utc(start)+' UTC (observed)' : 'not recorded yet';
+  const minutes=Math.floor((now-start)/60000);
+  let duration='unknown';
+  if (Number.isFinite(start) && minutes>=0) {
+    const days=Math.floor(minutes/1440);
+    duration=minutes ? '~'+(days?days+'d ':'')+Math.floor(minutes/60)%24+'h '+minutes%60+'m' : 'under 1m';
+  }
+  return '\nLast logout: '+last+(known?'\nOffline for: ':'\nObserved offline for: ')+duration;
+}
+
 function reportLevel_(p) {
   if (p.level || p.profileLevel) return String(p.level || p.profileLevel);
   const history = p.levels || {};
@@ -596,7 +614,7 @@ function reportPages_(cfg,s,totals=activeTotals_(s)) {
       const mins = Math.floor((s.time-p.since)/60000);
       let block = '\n\n'+p.name+' — Level '+reportLevel_(p)+' • '+(p.level?'online ~'+Math.floor(mins/60)+'h '+mins%60+'m':'offline');
       if (p.level) block += activeSessionText_(p,s,totals);
-      else block += '\nLast session: '+lastSession_(p);
+      else block += offlineText_(p,s.time)+'\nLast session: '+lastSession_(p);
       block += '\n'+gains_(p,s);
       block += '\nLast login: '+(last ? utc(last) : p.times.length ? utc(p.times[p.times.length-1])+' (observed)' : 'unknown');
       block += '\nObserved logins: '+(p.times.slice().reverse().map(utc).join(', ') || 'none yet');
@@ -631,12 +649,15 @@ function testHuntedReport() {
     new Map([['sample',{value:2500,when:1800000}]]));
   if (!preview[0].includes('Net session XP: +1,500 (estimate)\nXP/hour: +3,000 (estimate)'))
     throw Error('Ranked session XP failed');
-  const offline={...sample,level:null,lastSession:completedSession_({...sample.session,end:1800000},
+  const offline={...sample,level:null,lastExit:1800000,lastSession:completedSession_({...sample.session,end:1800000},
     {value:2500,when:1800000},true)};
   const history=reportPages_({botters:new Set()},{time:3600000,day:0,players:{offline}});
+  if (!history[0].includes('Last logout: 1970-01-01 00:30 UTC (observed)\nOffline for: ~0h 30m'))
+    throw Error('Offline timing failed');
   if (!history[0].includes('Last session: ~0h 30m\nNet session XP: +1,500 (estimate)\nXP/hour: +3,000 (estimate)'))
     throw Error('Last session failed');
-  console.log('Existing offline session records: '+Object.values(s.players).filter(p=>!p.level && lastSession_(p)!=='not recorded yet').length);
+  const inactive=Object.values(s.players).filter(p=>!p.level);
+  console.log('Observed logout times: '+inactive.filter(p=>knownExit_(p,s.time)).length+'/'+inactive.length+' offline.');
   const pages=reportPages_(cfg,s);
   if (pages.some(page=>page.length>3500)) throw Error('Report page too long');
   for (const [key,p] of Object.entries(s.players)) {
@@ -646,7 +667,8 @@ function testHuntedReport() {
     const entry=matches[0].split('\n\n'+p.name+' — ')[1].split('\n\n')[0];
     if (!entry.startsWith('Level '+reportLevel_(p)+' • ')) throw Error('Missing player level');
     const hasStats=!!p.level || lastSession_(p)!=='not recorded yet';
-    if (entry.includes('\nLast session: ')===!!p.level ||
+    if (entry.includes('\nLast logout: ')===!!p.level ||
+        entry.includes('\nLast session: ')===!!p.level ||
         entry.includes('\nNet session XP: ')!==hasStats || entry.includes('\nXP/hour: ')!==hasStats)
       throw Error('Report session XP failed');
   }
@@ -685,6 +707,12 @@ function run_(manual) {
         for (const d of Object.keys(history)) if (Number(d)<s.day-32) delete history[d];
     sessions_(s,old);
     checkDeaths_(s,old);
+    for (const [k,p] of Object.entries(s.players)) {
+      if (p.level) continue;
+      const prior=old.players?.[k]?.offlineSince;
+      // A newer login may reveal an entire session missed between polls.
+      p.offlineSince=Number.isFinite(prior) && !(p.lastLogin>prior) ? prior : s.time;
+    }
     try { xpStep_(s); } catch (_) { console.warn('Will retry XP scan next run'); }
     for (const p of Object.values(s.players)) if (p.level) p.levels[s.day] = p.level;
     // Stagger daily reads after the evening GuildStats refresh.

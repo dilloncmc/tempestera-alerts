@@ -1212,7 +1212,7 @@ function testOperations() {
 }
 
 function doGet() {
-  return HtmlService.createHtmlOutput(DASHBOARD_HTML).setTitle('Tempestera • Lambo Alerts')
+  return HtmlService.createHtmlOutput(DASHBOARD_HTML).setTitle('Tempestera')
     .addMetaTag('viewport','width=device-width, initial-scale=1');
 }
 

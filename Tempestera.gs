@@ -80,6 +80,7 @@ function fetch_(url, body) {
 }
 
 function tg_(cfg, method, body) {
+  if (method==='sendMessage' || method==='editMessageText') body=linkedText_(body,cfg.players);
   const data = fetch_('https://api.telegram.org/bot'+cfg.token+'/'+method, body);
   if (!data.ok) throw Error('Telegram rejected request');
   return data.result;
@@ -146,7 +147,7 @@ function advance_(old, names, data, botters = new Set()) {
     online.set(k,p);
   }
   const players = Object.create(null);
-  const queue = (old.queue || []).filter(a => a.guild || names.includes(a.key));
+  const queue = (old.queue || []).filter(a => a.control || a.guild || names.includes(a.key));
   // Upgrade pending alerts from before player tags were added.
   for (const item of queue) {
     if (!item.guild && item.text.startsWith('"')) {
@@ -160,6 +161,7 @@ function advance_(old, names, data, botters = new Set()) {
     const p = online.get(k);
     const record = {tag:playerTag_(k,botters),name:p?.name || prev?.name || k, level:p?.level || null,
       since:p ? prev?.since || t : null, times:prev?.times || [], xp:prev?.xp || {},
+      voc:vocation_(p?.vocation)||prev?.voc,world:prev?.world||'Tempestera',candidate:prev?.candidate,
       lastLevel:p?.level || prev?.level || prev?.lastLevel,
       levels:prev?.levels || {}, gs:prev?.gs || {}, gsCheck:prev?.gsCheck};
     if (prev && p && !prev.level) {
@@ -463,6 +465,7 @@ function deathText_(name,d,tag = '[HUNTED] ') {
 function readDeaths_(s,k,data,now) {
   const p = s.players[k], c = data.character;
   if (c.world!=='Tempestera' || keyOf(c.name)!==k) return false;
+  p.voc=vocation_(c.vocation)||p.voc;
   // Keep p.level reserved for online status and session transitions.
   if (p.level==null && Number.isSafeInteger(c.level) && c.level>0) {
     p.profileLevel = p.lastLevel = c.level;
@@ -478,13 +481,16 @@ function readDeaths_(s,k,data,now) {
   for (const {d,t} of rows) {
     if (seen.has(t)) continue;
     seen.add(t);
-    s.queue.push({key:k,text:deathText_(c.name,d,p.tag)});
+    const text=deathText_(p.name||c.name,d,p.tag);
+    s.queue.push({key:k,text});
+    s.recentDeaths=[...(s.recentDeaths||[]),{t,text:text.slice(0,270)}]
+      .sort((a,b)=>b.t-a.t).slice(0,10);
   }
   p.deathSeen = [...seen];
   return true;
 }
 
-function checkDeaths_(s,old) {
+function checkDeaths_(s,old,feed) {
   const now = Date.now(), keys = Object.keys(s.players);
   if (!keys.length) return;
   for (const k of keys) {
@@ -494,24 +500,21 @@ function checkDeaths_(s,old) {
     p.deathSeen = (prev?.deathSeen || []).filter(t=>t>p.deathStart);
     p.lastLogin = prev?.lastLogin || null;
   }
-  const start = (old.deathCursor || 0) % keys.length;
-  const batch = keys.slice(start).concat(keys.slice(0,start)).slice(0,48);
-  s.deathCursor = (start+batch.length)%keys.length;
-  let ok = 0;
-  try {
-    const replies = UrlFetchApp.fetchAll(batch.map(k=>({
-      url:API+'character/'+encodeURIComponent(s.players[k].name),
-      muteHttpExceptions:true,followRedirects:false
-    })));
-    replies.forEach((r,i)=>{
-      try {
-        if (r.getResponseCode()===200 &&
-            readDeaths_(s,batch[i],JSON.parse(r.getContentText()).character,Date.now())) ok++;
-      } catch (_) { /* Isolate a malformed character response. */ }
-    });
-  } catch (_) { /* A network failure must not stop unrelated alerts. */ }
-  console.log('Character checks passed: '+ok+'/'+batch.length+'. Death alerts queued: '+
-    s.queue.filter(a=>a.text.includes(' died at level ')).length+'.');
+  s.deathCursor=feed.cursor;
+  let ok=0;
+  for (const k of keys) {
+    const data=feed.profiles.get(k);
+    if (!data) continue;
+    try {
+      if (keyOf(data.character.name)===k) {
+        if (!old.players?.[k]) s.players[k].world=data.character.world;
+        s.players[k].voc=vocation_(data.character.vocation)||s.players[k].voc;
+      }
+      if (readDeaths_(s,k,data,Date.now())) ok++;
+    } catch (_) {}
+  }
+  s.checked=ok;
+  console.log('Tempestera profiles: '+ok+'/'+keys.length+'.');
 }
 
 function playerGroups_(cfg,s) {
@@ -546,7 +549,7 @@ function onlinePages_(cfg,s,totals=activeTotals_(s)) {
       const mins = Math.max(0,Math.floor((s.time-p.since)/60000));
       const duration = mins ? '~'+Math.floor(mins/60)+'h '+mins%60+'m' : 'under 1m';
       const line = '\n'+p.name+' — Level '+p.level+' • '+duration+activeSessionText_(p,s,totals);
-      if (text.length+heading.length+line.length>3500) {
+      if (text.length+heading.length+line.length>3000) {
         pages.push(text);
         text = '';
         heading = title+(heading?'':' (continued)');
@@ -623,12 +626,13 @@ function reportPages_(cfg,s,totals=activeTotals_(s)) {
       const last = p.lastLogin;
       const mins = Math.floor((s.time-p.since)/60000);
       let block = '\n\n'+p.name+' — Level '+reportLevel_(p)+' • '+(p.level?'online ~'+Math.floor(mins/60)+'h '+mins%60+'m':'offline');
+      if (!p.level && p.world && p.world!=='Tempestera') block+=' • '+p.world;
       if (p.level) block += activeSessionText_(p,s,totals);
       else block += offlineText_(p,s.time)+'\nLast session: '+lastSession_(p);
       block += '\n'+gains_(p,s);
       block += '\nLast login: '+(last ? utc(last) : p.times.length ? utc(p.times[p.times.length-1])+' (observed)' : 'unknown');
       block += '\nObserved logins: '+(p.times.slice().reverse().map(utc).join(', ') || 'none yet');
-      if (text.length+block.length>3500) {
+      if (text.length+block.length>3150) {
         pages.push(text);
         text = title+' (continued)';
       }
@@ -639,11 +643,66 @@ function reportPages_(cfg,s,totals=activeTotals_(s)) {
   return pages.length ? pages : [header+'\nNo characters on the watchlist yet.'];
 }
 
+function summaryPage_(s,command) {
+  if (command==='deaths') {
+    const rows=(s.recentDeaths||[]).map(d=>utc(d.t)+' UTC\n'+d.text);
+    return rows.length?'Recent deaths\n\n'+rows.join('\n\n'):'No recent deaths recorded yet.';
+  }
+  if (command==='toponline') {
+    const rows=Object.values(s.players).filter(p=>p.level).sort((a,b)=>a.since-b.since)
+      .slice(0,10).map(p=>p.tag+'"'+p.name+'" • ~'+Math.floor((s.time-p.since)/60000)+' min');
+    return rows.length?'Longest current sessions\n'+rows.join('\n'):'No active sessions.';
+  }
+  if (command==='topxp') {
+    const rows=[];
+    for (const p of Object.values(s.players)) {
+      for (const [history,day] of [[p.xp,s.day],[p.gs,s.day],[p.gs,s.day-1]]) {
+        if (history?.[day]==null || history[day-7]==null) continue;
+        rows.push({p,day,diff:history[day]-history[day-7]});
+        break;
+      }
+    }
+    const top=rows.sort((a,b)=>b.diff-a.diff).slice(0,10)
+      .map(({p,day,diff})=>p.tag+'"'+p.name+'" • '+signed_(diff)+' through '+utc(day*DAY).slice(0,10));
+    return top.length?'7-day net XP • published totals\n'+top.join('\n'):'Collecting full 7-day XP history.';
+  }
+  return '';
+}
+
 function report_(cfg,s,commands = new Set(['hunted'])) {
   const pages = [];
-  const totals = activeTotals_(s);
-  for (const command of commands)
-    pages.push(...(command==='online' ? onlinePages_(cfg,s,totals) : reportPages_(cfg,s,totals)));
+  let totals;
+  for (const command of [...commands].slice(0,6)) {
+    const summary=summaryPage_(s,command);
+    if (summary) {pages.push(summary);continue;}
+    if (command==='status') {
+      pages.push('Tempestera • '+utc(s.time)+' UTC\nTracked: '+Object.keys(s.players).length+
+        ' • Online: '+Object.values(s.players).filter(p=>p.level).length+' • Profiles checked: '+s.checked);
+      continue;
+    }
+    let view=s;
+    if (command.startsWith('guild ')) {
+      if (!cfg.guild || keyOf(command.slice(6))!==keyOf(cfg.guild)) {
+        pages.push('Use /guild followed by the synced guild name.');continue;
+      }
+      const keys=new Set(cfg.members.map(keyOf));
+      const entries=Object.entries(s.players).filter(([k,p])=>keys.has(k) && p.level);
+      if (!entries.length) {pages.push('No tracked guild members online.');continue;}
+      view={...s,players:Object.fromEntries(entries)};
+    }
+    if (command.startsWith('player ')) {
+      const k=keyOf(command.slice(7));
+      if (!Object.prototype.hasOwnProperty.call(s.players,k)) {pages.push('Use /player followed by a tracked name.');continue;}
+      view={...s,players:{[k]:s.players[k]}};
+    }
+    if (command==='longsessions') {
+      const entries=Object.entries(s.players).filter(([,p])=>p.level && s.time-p.since>=LONG_HOURS[0]*3600000);
+      if (!entries.length) {pages.push('No active sessions of 6 hours or more.');continue;}
+      view={...s,players:Object.fromEntries(entries)};
+    }
+    if (!totals) totals=activeTotals_(s);
+    pages.push(...(command.startsWith('guild ')||['online','longsessions'].includes(command)?onlinePages_(cfg,view,totals):reportPages_(cfg,view,totals)));
+  }
   pages.forEach((text,i)=>{
     if (i) Utilities.sleep(3200);
     tg_(cfg,'sendMessage',{chat_id:cfg.group,text});
@@ -699,15 +758,18 @@ function run_(manual) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return;
   try {
-    const cfg = config_(true);
+    let cfg = config_(true);
     const saved = load_(cfg.store);
     const old = saved.group === cfg.group ? saved : {};
     const guild = keyOf(cfg.guild);
+    old.queue=old.queue||[];
+    const feed=rosterProfiles_(cfg,old);
+    cfg=identities_(cfg,old,feed.profiles);
     const changes = guildChanges_(old.roster,cfg);
     old.queue = (old.queue || []).filter(a => !a.guild || a.guild === guild).concat(changes);
     old.roster = {guild, members:cfg.members};
     // Preserve transitions even if the separate world feed is down.
-    if (changes.length) save_(cfg.store,old);
+    if (changes.length || old.queue.length) save_(cfg.store,old);
     const s = advance_(old,cfg.names,fetch_(API+'world/Tempestera'),cfg.botters);
     s.roster = old.roster;
     s.group = cfg.group;
@@ -716,7 +778,10 @@ function run_(manual) {
       for (const history of [p.xp,p.levels,p.gs])
         for (const d of Object.keys(history)) if (Number(d)<s.day-32) delete history[d];
     sessions_(s,old);
-    checkDeaths_(s,old);
+    s.recentDeaths=old.recentDeaths||[];
+    checkDeaths_(s,old,feed);
+    cfg.players=s.players;
+    milestones_(s);
     for (const [k,p] of Object.entries(s.players)) {
       if (p.level) continue;
       const prior=old.players?.[k]?.offlineSince;
@@ -746,18 +811,35 @@ function run_(manual) {
     const updates = tg_(cfg,'getUpdates',{offset:s.offset,timeout:1,allowed_updates:['message']});
     const requested = new Set(manual ? ['hunted'] : []);
     let username;
+    const actions=[];
     for (const u of updates) {
+      if (!Number.isSafeInteger(u.update_id) || u.update_id<s.offset) continue;
       s.offset = Math.max(s.offset,u.update_id+1);
       const msg = u.message;
       if (!msg || String(msg.chat.id)!==cfg.group || msg.from?.is_bot ||
           Date.now()-msg.date*1000>3600000) continue;
-      const cmd = /^\/(hunted|online)(?:@([a-z0-9_]+))?$/i.exec((msg.text || '').trim());
+      const cmd = /^\/(hunted|online|addhunted|addbotter|remove|longsessions|status|player|guild|toponline|topxp|deaths)(?:@([a-z0-9_]+))?(?: +(.+))?$/i.exec((msg.text || '').trim());
       if (!cmd) continue;
       if (cmd[2] && !username) username = tg_(cfg,'getMe',{}).username.toLowerCase();
-      if (!cmd[2] || cmd[2].toLowerCase()===username) requested.add(cmd[1].toLowerCase());
+      if (cmd[2] && cmd[2].toLowerCase()!==username) continue;
+      const action=cmd[1].toLowerCase(),arg=(cmd[3]||'').trim();
+      if (['addhunted','addbotter','remove'].includes(action)) {
+        if (Number.isFinite(msg.date) && msg.from?.id && u.update_id>=(old.offset||0))
+          actions.push({msg,cmd:action,arg});
+      } else if (action==='player'||action==='guild') requested.add(action+' '+arg);
+      else if (!arg) requested.add(action);
+    }
+    adminCommands_(cfg,s,actions);
+    if (updates.length) save_(cfg.store,s);
+    if (actions.length) {
+      while (s.queue[0]?.control) {
+        tg_(cfg,'sendMessage',{chat_id:cfg.group,text:s.queue[0].text});
+        s.queue.shift();
+        save_(cfg.store,s);
+        if (s.queue[0]?.control) Utilities.sleep(3200);
+      }
     }
     if (requested.size) report_(cfg,s,requested);
-    if (updates.length) save_(cfg.store,s);
   } finally { lock.releaseLock(); }
 }
 
@@ -905,3 +987,306 @@ function testLogoutAlerts() {
   console.log('Logout format and stale data checks passed. Ranked characters: '+totals.size+
     '/'+keys.length+'. No messages sent.');
 }
+
+// Shared character feed for identity, vocation, last login, level and deaths.
+function rosterProfiles_(cfg,old) {
+  const keys=cfg.names, start=(old.deathCursor || 0)%Math.max(keys.length,1);
+  const batch=keys.slice(start).concat(keys.slice(0,start)).slice(0,48);
+  const profiles=new Map();
+  for (const n of old.roster?.members || []) {
+    const k=keyOf(n);
+    if (!cfg.labels.has(k) && batch.length<52) batch.push(k);
+  }
+  if (batch.length) try {
+    const results=UrlFetchApp.fetchAll(batch.map(k=>({
+      url:API+'character/'+encodeURIComponent(cfg.labels.get(k)||old.players?.[k]?.name||k),
+      muteHttpExceptions:true,followRedirects:false
+    })));
+    results.forEach((r,i)=>{
+      try {
+        if (r.getResponseCode()!==200) return;
+        const data=JSON.parse(r.getContentText()).character,c=data.character;
+        if (validName_(c.name) && typeof c.world==='string' && /^[a-z]+$/i.test(c.world))
+          profiles.set(batch[i],data);
+      } catch (_) {}
+    });
+  } catch (_) { console.warn('Character batch unavailable'); }
+  return {profiles,cursor:(start+Math.min(48,keys.length))%Math.max(keys.length,1)};
+}
+
+function validName_(n) {
+  return typeof n==='string' && /^[A-Za-z][A-Za-z '-]{0,39}$/.test(n) && n===n.trim();
+}
+
+function manualLists_(store) {
+  return ['WATCHLIST','BOTTERS'].map(k=>(store.getProperty(k)||'').split(/[,\n]/)
+    .map(n=>n.trim()).filter(n=>n && n!=='[]'));
+}
+
+function writeLists_(store,lists) {
+  const values={};
+  lists.forEach((names,i)=>{
+    const unique=new Map(names.map(n=>[keyOf(n),n]));
+    values[i?'BOTTERS':'WATCHLIST']=[...unique.values()].join(',');
+  });
+  store.setProperties(values);
+}
+
+function identities_(cfg,old,profiles) {
+  if (!old.players) return cfg;
+  const lists=manualLists_(cfg.store), guild=keyOf(cfg.guild);
+  const current=new Set(cfg.members.map(keyOf));
+  const players=new Map(Object.entries(old.players));
+  let changed=false;
+  for (const [query,data] of [...profiles]) {
+    const c=data.character, next=keyOf(c.name);
+    const aliases=Array.isArray(c.former_names)?c.former_names.filter(validName_).map(keyOf):[];
+    if (query!==next && !aliases.includes(query)) continue;
+    const prior=query!==next?query:aliases.find(k=>players.has(k) && !current.has(k) &&
+      !profiles.has(k) && old.roster?.members.some(n=>keyOf(n)===k));
+    if (prior && prior!==next && players.has(prior) && !players.has(next)) {
+      const p=players.get(prior), before=p.name;
+      const manual=lists.some(list=>list.some(n=>keyOf(n)===prior));
+      if (!manual && !current.has(next)) {
+        if (guild) old.queue.push({guild,text:'"'+before+'" changed name to '+c.name+' and left '+cfg.guild+'.'});
+        continue;
+      }
+      for (const list of lists) for (let i=0;i<list.length;i++)
+        if (keyOf(list[i])===prior) list[i]=c.name;
+      if (current.has(next) && old.roster)
+        old.roster.members=old.roster.members.map(n=>keyOf(n)===prior?c.name:n);
+      for (const a of old.queue) if (a.key===prior) a.key=next;
+      old.queue.push({key:next,text:playerTag_(prior,cfg.botters)+'"'+c.name+'" was formerly known as '+before+'.'});
+      players.delete(prior); players.set(next,p); p.name=c.name;
+      profiles.set(next,data);
+      changed=true;
+    }
+    const p=players.get(next);
+    if (!p) continue;
+    const world=p.world || 'Tempestera';
+    if (world===c.world) { delete p.candidate; continue; }
+    const confirmed=Array.isArray(c.former_worlds) && c.former_worlds.includes(world);
+    if (p.candidate!==c.world && !confirmed && cfg.labels.has(next)) {
+      p.candidate=c.world;
+      continue;
+    }
+    {
+      delete p.candidate;
+      const item=cfg.labels.has(next) || prior && lists.flat().some(n=>keyOf(n)===next)
+        ? {key:next} : {guild};
+      old.queue.push({...item,text:playerTag_(prior||next,cfg.botters)+'"'+c.name+'" transferred from '+world+' to '+c.world+'.'});
+      p.world=c.world;
+    }
+  }
+  if (changed) {
+    old.players=Object.fromEntries(players);
+    writeLists_(cfg.store,lists);
+    cfg=config_();
+  }
+  return cfg;
+}
+
+function vocation_(name) {
+  const codes={'Elite Knight':'EK','Royal Paladin':'RP','Master Sorcerer':'MS','Elder Druid':'ED',
+    'Exalted Monk':'EM',Knight:'K',Paladin:'P',Sorcerer:'S',Druid:'D',Monk:'M',None:'NV'};
+  return Object.prototype.hasOwnProperty.call(codes,name)?codes[name]:'';
+}
+
+function profileUrl_(name,gs=false) {
+  return (gs?'https://guildstats.eu/character/':'https://www.tibia.com/community/?subtopic=characters&name=')+
+    encodeURIComponent(name).replace(/%20/g,'+');
+}
+
+// Telegram offsets and JS string lengths both count UTF-16 code units.
+function linkedText_(body,players) {
+  if (!players || !body.text) return body;
+  let text='',from=0;
+  const entities=[];
+  const re=/^(?:\[(?:HUNTED|BOTTERS)\] )?"([^"\n]+)"|^([^\n]+?) — Level /gm;
+  let match;
+  while ((match=re.exec(body.text))) {
+    const name=match[1]||match[2],k=keyOf(name);
+    if (!validName_(name) || !Object.prototype.hasOwnProperty.call(players,k)) continue;
+    const p=players[k], start=match.index+match[0].indexOf(name,match[1]?match[0].indexOf('"')+1:0);
+    text+=body.text.slice(from,start);
+    entities.push({type:'text_link',offset:text.length,length:name.length,url:profileUrl_(name)});
+    from=start+name.length+(match[1]?1:0);
+    text+=body.text.slice(start,from);
+    if (p.voc) {
+      text+=' · '+p.voc+' · ';
+      entities.push({type:'text_link',offset:text.length,length:2,url:profileUrl_(name,true)});
+      text+='GS';
+    }
+  }
+  if (!entities.length) return body;
+  return {...body,text:text+body.text.slice(from),entities,link_preview_options:{is_disabled:true}};
+}
+
+const LONG_HOURS=[6,8,12,16];
+function milestones_(s) {
+  for (const [key,p] of Object.entries(s.players)) {
+    if (!p.level || !p.session) continue;
+    const reached=LONG_HOURS.filter(h=>s.time-p.since>=h*3600000).pop();
+    if (!reached || reached<=(p.session.milestone||0)) continue;
+    p.session.milestone=reached;
+    s.queue.push({key,text:p.tag+'"'+p.name+'" has been online for at least '+reached+'h (Level '+p.level+').'});
+  }
+}
+
+function isAdmin_(admins,msg) {
+  return Number.isSafeInteger(msg.from?.id) && !msg.from.is_bot && !msg.sender_chat &&
+    !msg.forward_origin && !msg.via_bot && Array.isArray(admins) &&
+    admins.some(a=>a.user?.id===msg.from.id && !a.user.is_bot && ['creator','administrator'].includes(a.status));
+}
+
+function changeWatch_(cfg,command,arg) {
+  if (!validName_(arg)) return 'Usage: /'+command+' Character Name';
+  const lists=manualLists_(cfg.store), key=keyOf(arg);
+  const members=new Set(cfg.members.map(keyOf));
+  if (command==='remove') {
+    if (!lists.some(list=>list.some(n=>keyOf(n)===key)))
+      return members.has(key)?'Guild members stay tracked until they leave.':'No matching manual entry.';
+    writeLists_(cfg.store,lists.map(list=>list.filter(n=>keyOf(n)!==key)));
+    return 'Removed '+arg+' from manual lists.'+(members.has(key)?' Guild tracking continues.':'');
+  }
+  let c;
+  try { c=fetch_(API+'character/'+encodeURIComponent(arg)).character.character; } catch (_) {}
+  if (!c || !validName_(c.name) || keyOf(c.name)!==key || c.world!=='Tempestera')
+    return 'Could not verify that exact character on Tempestera. No change.';
+  const roster=new Set([...members,...lists.flat().map(keyOf),key]);
+  if (roster.size>100) return 'Tracking limit reached. No change.';
+  const dest=command==='addbotter'?1:0;
+  const next=lists.map(list=>list.filter(n=>keyOf(n)!==key));
+  next[dest].push(c.name);
+  writeLists_(cfg.store,next);
+  return (dest?'[BOTTERS] ':'[HUNTED] ')+c.name+' saved. Monitoring updates next check.';
+}
+
+function adminCommands_(cfg,s,updates) {
+  if (!updates.length) return;
+  let admins;
+  try { admins=tg_(cfg,'getChatAdministrators',{chat_id:cfg.group}); }
+  catch (_) { console.warn('Administrator lookup failed. Roster unchanged.'); return; }
+  for (const {msg,cmd,arg} of updates.filter(x=>isAdmin_(admins,x.msg)).slice(0,8)) {
+    const text=changeWatch_(cfg,cmd,arg);
+    s.queue.push({control:true,text});
+  }
+}
+
+
+// Deploy as a web app with access limited to "Only myself".
+// Never send the backing state, identifiers, or bot credentials to the page.
+function dashboardData() {
+  const cfg=config_(),s=load_(cfg.store);
+  if (!s.players || s.group!==cfg.group) throw Error('No current snapshot');
+  const rows=Object.entries(s.players).map(([k,p])=>({
+    name:p.name,level:reportLevel_(p),voc:p.voc||'—',world:p.world||'Tempestera',
+    list:cfg.botters.has(k)?'Botters':'Hunted',online:!!p.level,
+    minutes:p.level?Math.max(0,Math.floor((s.time-p.since)/60000)):null,
+    offline:p.level?'':offlineText_(p,s.time).trim(),
+    last:p.level?'':lastSession_(p),xp:gains_(p,s),login:p.lastLogin?utc(p.lastLogin)+' UTC':'Unknown',
+    tibia:profileUrl_(p.name),gs:profileUrl_(p.name,true)
+  }));
+  return {time:s.time,rows};
+}
+
+function testOperations() {
+  const cfg=config_(), data=dashboardData();
+  const admins=tg_(cfg,'getChatAdministrators',{chat_id:cfg.group});
+  if (!Array.isArray(admins)||!admins.some(a=>a.status==='creator'||a.status==='administrator'))
+    throw Error('No administrators verified');
+  const first=data.rows.find(r=>r.voc!=='—');
+  if (!first) throw Error('Vocations unavailable');
+  const linked=linkedText_({text:'"'+first.name+'" test'},{[keyOf(first.name)]:first});
+  if (linked.entities?.length!==2) throw Error('Link verification failed');
+  console.log('Dashboard rows '+data.rows.length+', vocations '+data.rows.filter(r=>r.voc!=='—').length+
+    '. Admin lookup and both profile links passed. No messages sent.');
+}
+
+function doGet() {
+  return HtmlService.createHtmlOutput(DASHBOARD_HTML).setTitle('Tempestera • Lambo Alerts')
+    .addMetaTag('viewport','width=device-width, initial-scale=1');
+}
+
+const DASHBOARD_HTML = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}body{margin:0;background:#0b111b;color:#ecf1fb;font:15px/1.55 system-ui,sans-serif}
+main{max-width:1110px;margin:auto;padding:38px 24px}header,section,nav,.top,.left,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.top{justify-content:space-between}.brand{color:#8bbcff;font-size:12px;font-weight:700;letter-spacing:2px}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.1;margin:8px 0 12px;letter-spacing:-1.5px}#stamp,small,.muted{color:#9bafc7}
+section{margin:26px 0 24px;display:grid;grid-template-columns:repeat(4,1fr)}
+article,details,.panel{border:1px solid #263448;background:#121c2b;border-radius:14px}
+article{padding:16px 20px;color:#a9bdd6}strong{display:block;font-size:32px;line-height:1.3;color:#edf4ff;font-variant-numeric:tabular-nums}
+.green,.on{color:#55e1b0}.amber{color:#ffc269}.blue{color:#89bbff}.pink{color:#ffa2bb}
+button,select,input{font:inherit;color:inherit;background:#162335;border:1px solid #334661;padding:9px 13px;border-radius:9px;max-width:100%}
+button,summary,select{cursor:pointer}button:hover,button[aria-pressed=true]{background:#224879;border-color:#71a9ea}
+input{flex:1;min-width:155px}nav{margin-bottom:18px;gap:7px}#count{font-size:13px;margin:12px 0}
+details{margin:7px 0;overflow:hidden}details[open]{border-color:#536a86}summary{padding:15px 18px;display:grid;grid-template-columns:minmax(170px,2fr) 1fr 1fr 1fr 1fr 16px;gap:12px;align-items:center}
+summary::-webkit-details-marker{display:none}summary:after{content:'+';color:#9ab3cf;font-size:19px}details[open] summary:after{content:'−'}
+summary:hover{background:#192639}.badge{font-size:11px;letter-spacing:1px;text-transform:uppercase;font-weight:700}
+b{overflow-wrap:anywhere}.detail{background:#0e1826;border-top:1px solid #263448;padding:16px 18px;display:grid;grid-template-columns:1fr 1fr;gap:16px;color:#bcd0e5;font-size:14px}
+.detail div{white-space:pre-line}a{color:#99c4ff;text-underline-offset:4px}.tools{grid-column:1/-1}.panel{padding:26px;text-align:center}
+footer{margin-top:25px;font-size:13px;color:#91a5bf}
+@media(max-width:710px){main{padding:24px 14px}section{grid-template-columns:1fr 1fr;gap:8px}article{padding:12px;font-size:13px}summary{grid-template-columns:1fr 1fr auto;gap:6px;padding:12px}summary b{grid-column:1/3}summary:after{display:none}.detail{grid-template-columns:1fr}input{flex-basis:100%}button,select{font-size:14px;padding:8px}}
+</style></head><body><main>
+<header><div><div class="brand">LAMBO ALERTS &nbsp; / &nbsp; PRIVATE</div><h1>Tempestera</h1>
+<div id="stamp" role="status">Loading the latest check…</div></div><button id="refresh">↻ Refresh</button></header>
+<section><article>Online now<strong id="now" class="green">—</strong></article>
+<article>Hunted online<strong id="hun" class="blue">—</strong></article>
+<article>Botters online<strong id="bot" class="pink">—</strong></article>
+<article>Online 6h+<strong id="long" class="amber">—</strong></article></section>
+<nav aria-label="Roster filters"><button data-mode="All" aria-pressed="true">All</button><button data-mode="Online">Online</button><button data-mode="Hunted">Hunted</button><button data-mode="Botters">Botters</button><button data-mode="Long">6h+</button>
+<input type="search" id="q" aria-label="Search players" placeholder="Name or vocation">
+<select id="sort" aria-label="Sort players"><option>Online first</option><option>Level</option><option>Name</option></select></nav>
+<div id="count" class="muted"></div><div id="rows"></div>
+<footer>Open a player for XP, session history and profile links. Times are approximate. The monitor checks every five minutes.</footer></main>
+<script>
+const el=id=>document.getElementById(id);
+let snapshot,mode='All',busy=false;
+function make(type,text,cls){
+  const node=document.createElement(type);node.textContent=text||'';node.className=cls||'';return node;
+}
+function draw(){
+  if(!snapshot)return;
+  const rows=snapshot.rows,live=rows.filter(r=>r.online);
+  el('now').textContent=live.length+' / '+rows.length;
+  el('hun').textContent=live.filter(r=>r.list==='Hunted').length;
+  el('bot').textContent=live.filter(r=>r.list==='Botters').length;
+  el('long').textContent=live.filter(r=>r.minutes>=360).length;
+  const query=el('q').value.toLowerCase().trim(),sort=el('sort').value;
+  const visible=rows.filter(r=>(mode==='All'||r.list===mode||mode==='Online'&&r.online||mode==='Long'&&r.minutes>=360)
+    &&(r.name+' '+r.voc).toLowerCase().includes(query));
+  visible.sort((a,b)=>(sort==='Level'?(parseInt(b.level)||0)-(parseInt(a.level)||0):sort==='Name'?0:
+    Number(b.online)-Number(a.online)||b.minutes-a.minutes)||a.name.localeCompare(b.name));
+  el('count').textContent=visible.length+' of '+rows.length+' players';
+  const opened=new Set(Array.from(document.querySelectorAll('details[open]'),n=>n.dataset.name));
+  const box=el('rows');box.replaceChildren();
+  if(!visible.length)box.append(make('div','No players match these filters.','panel'));
+  for(const r of visible){
+    const d=make('details'),line=make('summary'),detail=make('div','','detail');
+    d.dataset.name=r.name;d.open=opened.has(r.name);
+    line.append(make('b',r.name),make('span',r.list,'badge '+(r.list==='Hunted'?'blue':'pink')),
+      make('span','Lv. '+r.level+' · '+r.voc,'muted'),make('span',r.online?'● Online':r.world!=='Tempestera'?r.world:'Offline',r.online?'on':'muted'),
+      make('span',r.online?Math.floor(r.minutes/60)+'h '+r.minutes%60+'m':(r.offline.split('\\n')[1]||'').split(': ').pop(),r.minutes>=360?'amber':'muted'));
+    detail.append(make('div','Last login: '+r.login+'\\n'+(r.online?'Online since approximately '+new Date(snapshot.time-r.minutes*60000).toISOString().slice(0,16).replace('T',' ')+' UTC':r.offline)),
+      make('div',(r.online?'':'Last session: '+r.last+'\\n')+r.xp.replace(' • ','\\n')));
+    const tools=make('div','','tools');
+    for(const [label,url] of [['Tibia profile ↗',r.tibia],['GuildStats ↗',r.gs]]){
+      const link=make('a',label);link.href=url;link.target='_blank';link.rel='noopener noreferrer';tools.append(link);
+    }
+    detail.append(tools);d.append(line,detail);box.append(d);
+  }
+}
+function refresh(){
+  if(busy)return;busy=true;el('refresh').disabled=true;
+  function done(){busy=false;el('refresh').disabled=false}
+  google.script.run.withFailureHandler(()=>{done();el('stamp').textContent='Refresh failed. Try again.'})
+    .withSuccessHandler(s=>{done();snapshot=s;const stale=Date.now()-s.time>900000;
+      el('stamp').style.color=stale?'#ffc269':'#9bafc7';
+      el('stamp').textContent=(stale?'Delayed · ':'Last check · ')+new Date(s.time).toISOString().slice(0,16).replace('T',' ')+' UTC';draw()}).dashboardData();
+}
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;
+  document.querySelectorAll('[data-mode]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));draw()});
+el('q').oninput=draw;el('sort').onchange=draw;el('refresh').onclick=refresh;
+refresh();setInterval(()=>{if(!document.hidden)refresh()},300000);
+</script></body></html>`;

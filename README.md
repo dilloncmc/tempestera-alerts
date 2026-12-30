@@ -110,3 +110,10 @@ If monitoring began mid-break, "Observed offline for" covers only the tracked ti
 Run testHuntedReport to check without posting.
 
 Google Apps Script tags login, logout, death and level-up alerts with [HUNTED] or [BOTTERS]. It uses TibiaData rankings, dated GuildStats totals for reports, and level bounds when XP samples are missing. See [logout alerts](APPS-SCRIPT.md#logout-alerts).
+
+### Private monitoring dashboard
+
+The [Apps Script guide](APPS-SCRIPT.md#operations-and-dashboard) covers the
+owner-only web app, Telegram group admin commands, profile links, vocation
+codes, name and world changes, and session milestones. These features use
+the existing five-minute monitor and private Script Properties.

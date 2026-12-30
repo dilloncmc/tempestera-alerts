@@ -171,3 +171,52 @@ auditXpSources to check remaining profiles and log aggregate counts
 without sending messages. With no usable XP pair the report uses
 [Tibia level thresholds](https://www.tibia.com/library/?subtopic=experiencetable)
 to bound net changes. Short histories are labeled while samples accumulate.
+
+## Operations and dashboard
+
+The private dashboard runs in the same Apps Script project. Deploy as a web
+app, execute as yourself and set access to **Only myself**. Never publish
+the app for anonymous access. A changed web app needs a new version in
+Manage deployments. The time trigger uses the latest saved script.
+The page refreshes saved observations every five minutes while visible.
+No external hosting, database or extra character requests are needed.
+
+### Telegram commands
+
+Use the group chat configured in Script Properties. Commands can include
+@YourBotUsername. Changes take effect at the next successful monitor check.
+
+| Command | Access | Result |
+| --- | --- | --- |
+| /addhunted Name | Group admins | Add or move a verified character to WATCHLIST |
+| /addbotter Name | Group admins | Add or move a verified character to BOTTERS |
+| /remove Name | Group admins | Remove both manual entries. Guild sync still applies |
+| /player Name | Group | Detailed tracked character report |
+| /longsessions | Group | Current sessions lasting at least six hours |
+| /status | Group | Snapshot time and counts |
+| /guild Name | Group | Online members of the configured guild |
+| /toponline | Group | Ten longest active sessions |
+| /topxp | Group | Ten largest published seven-day XP changes with full history |
+| /deaths | Group | Last ten recorded deaths since this update |
+
+Management checks Telegram's current owner and administrator list. Send
+commands from your own account. Forwarded, anonymous and bot messages
+cannot change the lists. Failed administrator lookup denies changes.
+Limit command bursts to eight changes and six different reports per poll.
+
+### Tracking
+
+The bot links names to Tibia and GS to GuildStats in Telegram. Vocations
+include EK, RP, ED, MS, EM and base vocations. Long-session alerts fire at
+6, 8, 12 and 16 observed hours. After a gap only the latest crossed
+threshold is sent. A long session alone does not establish automation.
+
+The existing rotating character batch checks for world and name changes.
+A rename requires former_names evidence. The old query must resolve to
+the new profile or the new guild roster must supply the replacement.
+Missing profiles alone never trigger a rename. Verified manual renames
+carry history forward. A transfer needs former-world confirmation or a
+repeat observation for retained players. Departing guild members get one
+final lookup when capacity permits. Manual entries remain on the lists,
+and online monitoring is limited to Tempestera. Run testOperations to
+check dashboard data, administrator lookup and link generation privately.

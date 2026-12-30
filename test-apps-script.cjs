@@ -599,3 +599,98 @@ test('an unsent delayed logout and the next login use the same final stats',()=>
   assert.doesNotMatch(f.sent[2].text,/awaiting/);
   assert.equal(f.sent[2].text.split('Last session: ')[1],f.sent[1].text.split('Online: ')[1]);
 });
+
+function identityFeed(f,profile){
+  f.api.UrlFetchApp.fetchAll=reqs=>reqs.map(req=>({
+    getResponseCode:()=>req.url.includes('/character/')?200:503,
+    getContentText:()=>JSON.stringify({character:{character:profile,deaths:[]}})
+  }));
+}
+test('confirmed rename updates private lists and preserves prior player history once',()=>{
+  const f=fixture();f.run(0);
+  const s=f.api.load_(f.store);
+  s.players['test knight'].times=[12345];f.api.save_(f.store,s);
+  const c={name:'New Hero',world:'Tempestera',vocation:'Elite Knight',level:77};
+  identityFeed(f,c);f.run(0);
+  assert.equal(f.sent.length,0);
+  c.former_names=['TEST KNIGHT'];f.run(0);f.run(0);
+  assert.equal(f.store.getProperty('WATCHLIST'),'New Hero');
+  assert.equal(f.sent.length,1);
+  assert.match(f.sent[0].text,/formerly known/);
+  assert.deepEqual(Array.from(f.api.load_(f.store).players['new hero'].times),[12345]);
+});
+test('guild rename preserves tracking without artificial membership events',()=>{
+  const f=fixture(),feed=guildFeed(f);f.store.setProperty('WATCHLIST','');
+  feed(['Prior']);f.run(0);feed(['Successor']);
+  identityFeed(f,{name:'Successor',former_names:['Prior'],world:'Tempestera'});
+  f.run(0);f.run(0);assert.equal(f.sent.length,1);
+  assert.match(f.sent[0].text,/formerly known as Prior/);
+  assert.equal(f.store.getProperty('WATCHLIST'),'');
+});
+test('world change needs corroboration and transfer back alerts only once',()=>{
+  const f=fixture(),c={name:'Test Knight',world:'Tempestera'};
+  identityFeed(f,c);f.run(0);
+  c.world='Other';f.run(0);assert.equal(f.sent.length,0);f.run(0);f.run(0);
+  assert.equal(f.sent.length,1);assert.match(f.sent[0].text,/transferred from Tempestera to Other/);
+  c.world='Tempestera';c.former_worlds=['Other'];f.run(0);f.run(0);
+  assert.equal(f.sent.length,2);assert.match(f.sent[1].text,/from Other to Tempestera/);
+});
+test('session thresholds fire once and reset after logout',()=>{
+  const f=sessionFixture();
+  f.step(0,50);for(const t of [355,360,365,480,720,960,965])f.step(t,50);
+  assert.deepEqual(f.sent.map(m=>m.text.match(/at least (\d+)h/)[1]),['6','8','12','16']);
+  f.step(970,0);f.step(980,50);f.step(1340,50);
+  assert.match(f.sent.at(-1).text,/at least 6h/);
+});
+test('Telegram links use UTF-16 offsets and escaped names, with promotions',()=>{
+  const f=fixture(),p={"o'neil":{voc:'EM'},mage:{voc:'ED'}};
+  const b=f.api.linkedText_({text:'🌐\nO\'Neil — Level 80\nMage — Level 90'},p);
+  assert.deepEqual(Array.from(b.entities,e=>b.text.slice(e.offset,e.offset+e.length)),["O'Neil",'GS','Mage','GS']);
+  assert.ok(b.entities[0].url.startsWith('https://www.tibia.com/'));
+  assert.ok(b.entities[1].url.startsWith('https://guildstats.eu/'));
+  assert.equal(f.api.vocation_('Exalted Monk'),'EM');
+  for(const name of ['Elite Knight','Royal Paladin','Master Sorcerer','Elder Druid'])
+    assert.equal(f.api.vocation_(name),name.split(' ').map(w=>w[0]).join(''));
+  assert.equal(b.link_preview_options.is_disabled,true);
+});
+test('ordinary, forwarded, anonymous, wrong-chat and stale management messages cannot mutate lists',()=>{
+  const f=fixture(),tg=f.api.tg_,fetch=f.api.fetch_;
+  const add=(text,id=12,opts={})=>f.updates.push({update_id:f.updates.length+1,
+    message:{text,chat:{id:-42},from:{id},date:Date.now()/1000,...opts}});
+  f.api.tg_=(cfg,m,b)=>m==='getChatAdministrators'?[{user:{id:12},status:'administrator'}]:
+    m==='getMe'?{username:'AlertsBot'}:tg(cfg,m,b);
+  f.api.fetch_=(url,b)=>url.includes('/character/')?{character:{character:{name:'Second Hero',world:'Tempestera'}}}:fetch(url,b);
+  add('/remove Test Knight',99);add('/remove Test Knight',12,{sender_chat:{id:-42}});
+  add('/remove Test Knight',12,{forward_origin:{}});add('/remove Test Knight',12,{date:1});
+  add('/remove Test Knight',12,{chat:{id:7}});add('/remove@OtherBot Test Knight');
+  f.run(0);assert.equal(f.store.getProperty('WATCHLIST'),'Test Knight');
+  add('/addbotter@AlertsBot Second Hero');f.run(0);
+  assert.equal(f.store.getProperty('BOTTERS'),'Second Hero');
+  add('/addhunted Second Hero');f.run(0);
+  assert.equal(f.store.getProperty('BOTTERS'),'');
+  assert.equal(f.store.getProperty('WATCHLIST'),'Test Knight,Second Hero');
+  add('/remove Second Hero');f.run(0);assert.equal(f.store.getProperty('WATCHLIST'),'Test Knight');
+  f.api.tg_=(cfg,m,b)=>{if(m==='getChatAdministrators')throw Error('down');return tg(cfg,m,b)};
+  add('/remove Test Knight');f.run(0);assert.equal(f.store.getProperty('WATCHLIST'),'Test Knight');
+});
+test('dashboard returns only display fields and browser script parses',()=>{
+  const f=fixture();f.run(70);
+  const data=f.api.dashboardData();assert.equal(data.rows.length,1);
+  assert.doesNotMatch(JSON.stringify(data),/dummy|TELEGRAM|-42"|deathSeen|message_id/);
+  f.api.HtmlService={createHtmlOutput:html=>({setTitle:()=>({addMetaTag:()=>html})})};
+  const html=f.api.doGet();new vm.Script(html.split('<script>')[1].split('</script>')[0]);
+  assert.doesNotMatch(html,/innerHTML/);
+});
+
+test('shortcut reports use cached data and exclude partial XP windows',()=>{
+  const f=fixture(),s={day:8,time:100000,players:{
+    a:{tag:'[HUNTED] ',name:'One',level:50,since:0,xp:{1:100,8:600}},
+    b:{tag:'[BOTTERS] ',name:'Two',level:null,xp:{7:100,8:50000}}
+  }};
+  assert.match(f.api.summaryPage_(s,'topxp'),/One.*\+500/);
+  assert.doesNotMatch(f.api.summaryPage_(s,'topxp'),/Two/);
+  assert.match(f.api.summaryPage_(s,'toponline'),/One/);
+  assert.match(f.api.summaryPage_(s,'deaths'),/No recent/);
+  f.updates.push({update_id:1,message:{text:'/status',chat:{id:-42},date:Date.now()/1000}});
+  f.run(50);assert.match(f.sent[0].text,/UTC\nTracked: 1/);
+});

@@ -35,7 +35,7 @@ test('silent baseline, transient failures, session and login',()=>{
   f.run(50); assert.throws(()=>f.run(-1));assert.equal(f.retries(),4);
   f.run(50);f.run(51);f.run(0);f.run(52);f.run(52);
   assert.match(f.sent[1].text,/has just logged out!/);
-  assert.deepEqual(f.sent.filter((_,i)=>i!==1).map(x=>x.text),['[HUNTED] "Test Knight" has just reached level 51!','[HUNTED] "Test Knight" has just logged in!']);
+  assert.deepEqual(f.sent.filter((_,i)=>i!==1).map(x=>x.text),['[HUNTED] "Test Knight" has just reached level 51!','[HUNTED] "Test Knight" has just logged in! (Level 52)']);
 });
 test('group commands stay scoped and are acknowledged once',()=>{
   const f=fixture();
@@ -108,7 +108,7 @@ test('guild membership follows the feed without changing manual lists',()=>{
   assert.equal(f.store.getProperty('BOTTERS'),'Test Archer');
   assert.deepEqual(f.sent.map(m=>m.text),['"New Mage" has joined Example!',
     '"Old Mage" has left Example!', '"test knight" has left Example!',
-    '"TEST ARCHER" has left Example!', '[HUNTED] "Test Knight" has just logged in!']);
+    '"TEST ARCHER" has left Example!', '[HUNTED] "Test Knight" has just logged in! (Level 50)']);
 });
 
 test('guild-only joiners start silently and departed members lose pending alerts',()=>{
@@ -493,6 +493,30 @@ test('/hunted shares active XP samples with /online and keeps offline history se
     assert.match(text,/Net session XP: \+1,500 \(estimate\)\nXP\/hour: \+3,000 \(estimate\)/);
   for(const text of [botters,online])
     assert.match(text,/observed only\)\nNet session XP: ±.*\nXP\/hour: ±/);
-  assert.match(hunted,/C — offline\n7d XP: \+400 • 30d XP: \+400/);
+  assert.match(hunted,/C — offline\nLast session: not recorded yet\n7d XP: \+400 • 30d XP: \+400/);
   assert.doesNotMatch(hunted.split('C — offline')[1],/session XP|XP\/hour/);
+});
+
+test('last session survives polling and delayed edits, hides on login and resets at logout',()=>{
+  const f=sessionFixture();
+  f.store.setProperty('BOTTERS','Test Knight');
+  const page=()=>f.api.reportPages_(f.api.config_(),f.api.load_(f.store),new Map())[0];
+  f.step(0,0);f.step(5,50,1000,5);
+  assert.equal(f.sent[0].text,'[BOTTERS] "Test Knight" has just logged in! (Level 50)');
+  f.step(15,0,1000,15);
+  assert.match(page(),/Last session: ~0h 10m\nNet session XP: awaiting/);
+  f.step(25,0,800,5);f.step(35,0,800);
+  assert.match(page(),/Last session: ~0h 10m\nNet session XP: -200 \(estimate\)\nXP\/hour: -1,200/);
+  f.step(40,51,1200);
+  assert.doesNotMatch(page(),/Last session/);
+  f.step(70,0,2200);f.step(75,0,2200);
+  assert.match(page(),/Last session: ~0h 30m\nNet session XP: \+1,000 \(estimate\)\nXP\/hour: \+2,000/);
+});
+test('legacy duration uses observed login and exit only, partial levels retain bounds',()=>{
+  const f=sessionFixture();
+  assert.equal(f.api.lastSession_({times:[60000],lastExit:3660000}),
+    '~1h 0m\nNet session XP: unavailable\nXP/hour: unavailable');
+  f.step(0,50);f.step(15,51);f.step(30,0);
+  assert.match(f.api.reportPages_(f.api.config_(),f.api.load_(f.store))[0],
+    /Last session: ~0h 30m \(observed only\)\nNet session XP: .*level bounds.*\nXP\/hour: .*level bounds/);
 });

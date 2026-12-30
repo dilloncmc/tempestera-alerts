@@ -129,8 +129,8 @@ function playerTag_(key,botters) {
   return botters.has(key)?'[BOTTERS] ':'[HUNTED] ';
 }
 
-function loginText_(name,botters) {
-  return playerTag_(keyOf(name),botters)+'"'+name+'" has just logged in!';
+function loginText_(name,level,botters) {
+  return playerTag_(keyOf(name),botters)+'"'+name+'" has just logged in! (Level '+level+')';
 }
 
 function advance_(old, names, data, botters = new Set()) {
@@ -163,7 +163,7 @@ function advance_(old, names, data, botters = new Set()) {
       levels:prev?.levels || {}, gs:prev?.gs || {}, gsCheck:prev?.gsCheck};
     if (prev && p && !prev.level) {
       record.times = [...record.times,t].slice(-10);
-      queue.push({key:k,text:loginText_(p.name,botters)});
+      queue.push({key:k,text:loginText_(p.name,p.level,botters)});
     } else if (p && prev && p.level > prev.level) {
       queue.push({key:k,text:record.tag+'"'+p.name+'" has just reached level '+p.level+'!'});
     }
@@ -231,12 +231,27 @@ function sessionXp_(session,total,final) {
   return xp+'\nXP/hour: '+(hours>0 ? rate : 'unavailable');
 }
 
-function logoutText_(session, total, final) {
+function completedSession_(session,total,final) {
   const minutes = Math.max(0, Math.round((session.end-session.start)/60000));
-  const duration = minutes ? Math.floor(minutes/60)+'h '+minutes%60+'m' : 'under 1m';
-  const xp = sessionXp_(session,total,final);
-  return (session.tag || '[HUNTED] ')+'"'+session.name+'" has just logged out!\nOnline: ~'+duration+
-    (session.partial?' (observed only)':'')+'\nNet session XP: '+xp;
+  const duration = minutes ? '~'+Math.floor(minutes/60)+'h '+minutes%60+'m' : 'under 1m';
+  return duration+(session.partial?' (observed only)':'')+
+    '\nNet session XP: '+sessionXp_(session,total,final);
+}
+
+function logoutText_(session,total,final) {
+  return (session.tag || '[HUNTED] ')+'"'+session.name+'" has just logged out!\nOnline: '+
+    completedSession_(session,total,final);
+}
+
+function lastSession_(p) {
+  if (p.lastSession) return p.lastSession;
+  const edit=p.pendingEdit;
+  if (edit && edit.end===p.lastExit) return completedSession_(edit,edit.total,edit.final);
+  // Older snapshots kept observed transition times but no completed XP samples.
+  const start=p.times[p.times.length-1];
+  if (Number.isFinite(start) && start<p.lastExit)
+    return completedSession_({start,end:p.lastExit},null,true);
+  return 'not recorded yet';
 }
 
 function sessions_(s, old) {
@@ -245,6 +260,7 @@ function sessions_(s, old) {
     const prev = old.players?.[k];
     p.rankPage = prev?.rankPage;
     p.lastExit = prev?.lastExit;
+    p.lastSession = prev?.lastSession;
     p.pendingEdit = prev?.pendingEdit;
     if (p.pendingEdit && !p.pendingEdit.tag) p.pendingEdit.tag = p.tag;
     if (p.level) {
@@ -272,6 +288,7 @@ function sessions_(s, old) {
     if (!p.level && prev?.level) {
       const session = {...(prev.session || {start:prev.since,partial:true}),tag:p.tag,end:now,endLevel:prev.level,name:prev.name};
       const final = !session.base || (total && total.when>=now);
+      p.lastSession = completedSession_(session,total,final);
       const text = logoutText_(session,total,final);
       const item = {key:k,text};
       if (!final) item.logout = {...session,total,retry:now+10*60000};
@@ -283,6 +300,7 @@ function sessions_(s, old) {
     if (!edit.final && !p.level && total && (!edit.total || total.when>edit.total.when)) edit.total=total;
     edit.final = !!(edit.final || p.level || now-edit.end>=2*3600000 || edit.total?.when>=edit.end);
     edit.retry = now+10*60000;
+    if (edit.end===p.lastExit) p.lastSession = completedSession_(edit,edit.total,edit.final);
     edit.due = true;
   }
 }
@@ -566,6 +584,7 @@ function reportPages_(cfg,s,totals=activeTotals_(s)) {
       const mins = Math.floor((s.time-p.since)/60000);
       let block = '\n\n'+p.name+' — '+(p.level?'online ~'+Math.floor(mins/60)+'h '+mins%60+'m':'offline');
       if (p.level) block += activeSessionText_(p,s,totals);
+      else block += '\nLast session: '+lastSession_(p);
       block += '\n'+gains_(p,s);
       block += '\nLast login: '+(last ? utc(last) : p.times.length ? utc(p.times[p.times.length-1])+' (observed)' : 'unknown');
       block += '\nObserved logins: '+(p.times.slice().reverse().map(utc).join(', ') || 'none yet');
@@ -600,6 +619,12 @@ function testHuntedReport() {
     new Map([['sample',{value:2500,when:1800000}]]));
   if (!preview[0].includes('Net session XP: +1,500 (estimate)\nXP/hour: +3,000 (estimate)'))
     throw Error('Ranked session XP failed');
+  const offline={...sample,level:null,lastSession:completedSession_({...sample.session,end:1800000},
+    {value:2500,when:1800000},true)};
+  const history=reportPages_({botters:new Set()},{time:3600000,day:0,players:{offline}});
+  if (!history[0].includes('Last session: ~0h 30m\nNet session XP: +1,500 (estimate)\nXP/hour: +3,000 (estimate)'))
+    throw Error('Last session failed');
+  console.log('Existing offline session records: '+Object.values(s.players).filter(p=>!p.level && lastSession_(p)!=='not recorded yet').length);
   const pages=reportPages_(cfg,s);
   if (pages.some(page=>page.length>3500)) throw Error('Report page too long');
   for (const [key,p] of Object.entries(s.players)) {
@@ -607,7 +632,9 @@ function testHuntedReport() {
     if (matches.length!==1 || !matches[0].startsWith(playerTag_(key,cfg.botters)))
       throw Error('Report grouping failed');
     const entry=matches[0].split('\n\n'+p.name+' — ')[1].split('\n\n')[0];
-    if (entry.includes('\nNet session XP: ')!==!!p.level || entry.includes('\nXP/hour: ')!==!!p.level)
+    const hasStats=!!p.level || lastSession_(p)!=='not recorded yet';
+    if (entry.includes('\nLast session: ')===!!p.level ||
+        entry.includes('\nNet session XP: ')!==hasStats || entry.includes('\nXP/hour: ')!==hasStats)
       throw Error('Report session XP failed');
   }
   for (const tag of ['[HUNTED]','[BOTTERS]']) {
@@ -726,7 +753,7 @@ function testMonitor() {
     const base = step({},0,0);
     const login = step(base,101,1);
     const state = step(step(login,101,2),102,3);
-    if (state.queue.length!==2 || state.queue[0].text!=='[HUNTED] "Test Knight" has just logged in!' ||
+    if (state.queue.length!==2 || state.queue[0].text!=='[HUNTED] "Test Knight" has just logged in! (Level 101)' ||
         state.queue[1].text!=='[HUNTED] "Test Knight" has just reached level 102!' || state.players['test knight'].times.length!==1)
       throw Error('Alert detection failed');
     state.players['test knight'].xp={13:100,36:200,43:500};
@@ -753,7 +780,7 @@ function testTrackedLogins() {
   const first = fake({},[],1);
   const login = fake(first,rows,2);
   const repeat = fake(login,rows,3);
-  const expected = new Set(targets.map(n=>loginText_(n,cfg.botters)));
+  const expected = new Set(targets.map(n=>loginText_(n,100,cfg.botters)));
   if (repeat.queue.length!==expected.size || !repeat.queue.every(a=>expected.delete(a.text)) || expected.size)
     throw Error('Login alert test failed');
   console.log('Verified exact login text and duplicate suppression for '+targets.length+' tracked entries. No messages sent.');

@@ -94,7 +94,9 @@ Run testOnlineReport in the editor to check without posting.
 In Apps Script, /hunted lists [HUNTED] first and [BOTTERS] second. Each nonempty
 list starts a new message with online players first. Continued messages repeat
 the list name and online count. Online entries include net session XP and XP/hour
-above the 7-day and 30-day totals. Offline entries keep their history only.
+above the 7-day and 30-day totals. Offline entries show the last observed
+session duration, net XP and XP/hour. Older records may have only duration.
+Login alerts include the level from the world snapshot that detected the login.
 Run testHuntedReport to check without posting.
 
 Google Apps Script tags login, logout, death and level-up alerts with [HUNTED] or [BOTTERS]. It uses TibiaData rankings, dated GuildStats totals for reports, and level bounds when XP samples are missing. See [logout alerts](APPS-SCRIPT.md#logout-alerts).

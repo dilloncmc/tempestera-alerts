@@ -125,6 +125,10 @@ Login, logout, death and level-up alerts start with [HUNTED] for WATCHLIST
 and synced guild members. Logout XP edits retain the original tag.
 An explicit BOTTERS entry takes priority. Overlaps generate one alert.
 
+In Apps Script, /hunted lists [HUNTED] first and [BOTTERS] second. Each nonempty
+list starts a new message with online players first. Continued messages repeat
+the list name and online count. Run testHuntedReport to check without posting.
+
 The Apps Script /hunted report compares cumulative XP from TibiaData or
 [GuildStats](https://guildstats.eu/info). It chooses the longest available
 pair within each window, preferring TibiaData on ties. GuildStats figures

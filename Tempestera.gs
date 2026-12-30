@@ -467,22 +467,61 @@ function checkDeaths_(s,old) {
     s.queue.filter(a=>a.text.includes(' died at level ')).length+'.');
 }
 
-function report_(cfg,s) {
-  const header = 'Tempestera • Hunted • '+utc(s.time)+' UTC';
-  let text = header;
-  if (!Object.keys(s.players).length) text += '\nNo characters on the watchlist yet.';
-  function send() { tg_(cfg,'sendMessage',{chat_id:cfg.group,text}); }
-  for (const p of Object.values(s.players)) {
-    const last = p.lastLogin;
-    const mins = Math.floor((s.time-p.since)/60000);
-    let block = '\n\n'+p.name+' — '+(p.level?'online ~'+Math.floor(mins/60)+'h '+mins%60+'m':'offline');
-    block += '\n'+gains_(p,s);
-    block += '\nLast login: '+(last ? utc(last) : p.times.length ? utc(p.times[p.times.length-1])+' (observed)' : 'unknown');
-    block += '\nObserved logins: '+(p.times.slice().reverse().map(utc).join(', ') || 'none yet');
-    if (text.length+block.length>3500) { send(); Utilities.sleep(3200); text = header; }
-    text += block;
+function reportPages_(cfg,s) {
+  const header = 'Tempestera • '+utc(s.time)+' UTC';
+  const pages = [];
+  const groups = new Map([['[HUNTED]',[]],['[BOTTERS]',[]]]);
+  for (const [key,p] of Object.entries(s.players))
+    groups.get(playerTag_(key,cfg.botters).trim()).push(p);
+
+  for (const [tag,players] of groups) {
+    if (!players.length) continue;
+    // Stable sort preserves roster order among players with the same status.
+    players.sort((a,b)=>Number(!!b.level)-Number(!!a.level));
+    const online = players.filter(p=>p.level).length;
+    const title = tag+' • '+online+'/'+players.length+' online\n'+header;
+    let text = title;
+    for (const p of players) {
+      const last = p.lastLogin;
+      const mins = Math.floor((s.time-p.since)/60000);
+      let block = '\n\n'+p.name+' — '+(p.level?'online ~'+Math.floor(mins/60)+'h '+mins%60+'m':'offline');
+      block += '\n'+gains_(p,s);
+      block += '\nLast login: '+(last ? utc(last) : p.times.length ? utc(p.times[p.times.length-1])+' (observed)' : 'unknown');
+      block += '\nObserved logins: '+(p.times.slice().reverse().map(utc).join(', ') || 'none yet');
+      if (text.length+block.length>3500) {
+        pages.push(text);
+        text = title+' (continued)';
+      }
+      text += block;
+    }
+    pages.push(text);
   }
-  send();
+  return pages.length ? pages : [header+'\nNo characters on the watchlist yet.'];
+}
+
+function report_(cfg,s) {
+  reportPages_(cfg,s).forEach((text,i)=>{
+    if (i) Utilities.sleep(3200);
+    tg_(cfg,'sendMessage',{chat_id:cfg.group,text});
+  });
+}
+
+function testHuntedReport() {
+  const cfg=config_(), s=load_(cfg.store);
+  if (s.group!==cfg.group || !s.players) throw Error('Run checkTempestera first');
+  const pages=reportPages_(cfg,s);
+  if (pages.some(page=>page.length>3500)) throw Error('Report page too long');
+  for (const [key,p] of Object.entries(s.players)) {
+    const matches=pages.filter(page=>page.includes('\n\n'+p.name+' — '));
+    if (matches.length!==1 || !matches[0].startsWith(playerTag_(key,cfg.botters)))
+      throw Error('Report grouping failed');
+  }
+  for (const tag of ['[HUNTED]','[BOTTERS]']) {
+    const section=pages.filter(page=>page.startsWith(tag));
+    if (/ — offline[\s\S]* — online ~/.test(section.join('\n'))) throw Error('Report order failed');
+    if (section.length) console.log(section[0].split('\n')[0]+' across '+section.length+' message(s).');
+  }
+  console.log('Report grouping and order passed. No messages sent.');
 }
 
 function checkTempestera() { run_(false); }

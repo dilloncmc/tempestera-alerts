@@ -355,3 +355,39 @@ test('botter tag wins for levels, death and logout including delayed XP edits',(
     assert.ok(msg.text.startsWith('[BOTTERS] "Test Knight" has just logged out!'));
   assert.ok(f.edits[0].text.includes('+200'));
 });
+
+test('/hunted separates lists and puts online players first in both',()=>{
+  const f=fixture();
+  f.store.setProperty('WATCHLIST','Away,Test Knight');
+  f.store.setProperty('BOTTERS','Other,Active');
+  f.api.guildNames_=()=>['Active','Guild Member'];
+  const cfg=f.api.config_();
+  const rows=[{name:'Active',level:55},{name:'Guild Member',level:10}];
+  const s=f.api.advance_({},cfg.names,{information:{timestamp:new Date().toISOString()},
+    world:{name:'Tempestera',status:'online',players_online:2,online_players:rows}},cfg.botters);
+  f.api.report_(cfg,s);
+  assert.equal(f.sent.length,2);
+  assert.match(f.sent[0].text,/^\[HUNTED\] • 1\/3 online/);
+  assert.match(f.sent[1].text,/^\[BOTTERS\] • 1\/2 online/);
+  assert.deepEqual(f.sent.map(m=>m.text.split('\n\n').slice(1).map(b=>b.split(' — ')[0])),
+    [['Guild Member','away','test knight'],['Active','other']]);
+});
+test('continued report pages keep the correct tag, counts and complete records',()=>{
+  const f=fixture(), players={}, botters=new Set();
+  for(let i=0;i<40;i++){
+    const name='player '+i;
+    players[name]={name,level:i%2?100:null,since:0,times:Array(10).fill(0),xp:{}};
+    if(i>=20) botters.add(name);
+  }
+  const pages=f.api.reportPages_({botters},{players,time:60000,day:0});
+  assert.ok(pages.length>=4);
+  for(const page of pages) {
+    assert.ok(page.length<=3500);
+    assert.match(page,/^\[(HUNTED|BOTTERS)\] • 10\/20 online/);
+    for(const block of page.split('\n\n').slice(1)){
+      assert.equal(page.startsWith('[BOTTERS]'),botters.has(block.split(' — ')[0]));
+      assert.match(block,/Observed logins:/);
+    }
+  }
+  assert.equal(pages.join('').match(/ — /g).length,40);
+});

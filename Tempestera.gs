@@ -164,7 +164,7 @@ function advance_(old, names, data, botters = new Set()) {
       levels:prev?.levels || {}, gs:prev?.gs || {}, gsCheck:prev?.gsCheck};
     if (prev && p && !prev.level) {
       record.times = [...record.times,t].slice(-10);
-      queue.push({key:k,text:loginText_(p.name,p.level,botters)});
+      queue.push({key:k,text:loginText_(p.name,p.level,botters)+offlineDuration_(prev,t)});
     } else if (p && prev && p.level > prev.level) {
       queue.push({key:k,text:record.tag+'"'+p.name+'" has just reached level '+p.level+'!'});
     }
@@ -578,17 +578,21 @@ function knownExit_(p,now) {
   return Number.isFinite(p.lastExit) && p.lastExit<=now && !(p.lastLogin>p.lastExit);
 }
 
-function offlineText_(p,now) {
+function offlineDuration_(p,now) {
   const known=knownExit_(p,now);
   const start=known ? p.lastExit : p.offlineSince;
-  const last=known ? utc(start)+' UTC (observed)' : 'not recorded yet';
   const minutes=Math.floor((now-start)/60000);
   let duration='unknown';
   if (Number.isFinite(start) && minutes>=0) {
     const days=Math.floor(minutes/1440);
     duration=minutes ? '~'+(days?days+'d ':'')+Math.floor(minutes/60)%24+'h '+minutes%60+'m' : 'under 1m';
   }
-  return '\nLast logout: '+last+(known?'\nOffline for: ':'\nObserved offline for: ')+duration;
+  return (known?'\nOffline for: ':'\nObserved offline for: ')+duration;
+}
+
+function offlineText_(p,now) {
+  const last=knownExit_(p,now) ? utc(p.lastExit)+' UTC (observed)' : 'not recorded yet';
+  return '\nLast logout: '+last+offlineDuration_(p,now);
 }
 
 function reportLevel_(p) {
@@ -794,9 +798,10 @@ function testMonitor() {
       world:{name:'Tempestera',status:'online',players_online:lv?1:0,
         online_players:lv?[{name:'Test Knight',level:lv}]:[]}});
     const base = step({},0,0);
+    base.players['test knight'].lastExit=base.time;
     const login = step(base,101,1);
     const state = step(step(login,101,2),102,3);
-    if (state.queue.length!==2 || state.queue[0].text!=='[HUNTED] "Test Knight" has just logged in! (Level 101)' ||
+    if (state.queue.length!==2 || state.queue[0].text!=='[HUNTED] "Test Knight" has just logged in! (Level 101)\nOffline for: ~1d 0h 0m' ||
         state.queue[1].text!=='[HUNTED] "Test Knight" has just reached level 102!' || state.players['test knight'].times.length!==1)
       throw Error('Alert detection failed');
     state.players['test knight'].xp={13:100,36:200,43:500};
@@ -821,9 +826,10 @@ function testTrackedLogins() {
     world:{name:'Tempestera',status:'online',players_online:rows.length,online_players:rows}},cfg.botters);
   const rows = targets.map(name=>({name,level:100}));
   const first = fake({},[],1);
+  for (const p of Object.values(first.players)) p.offlineSince=first.time;
   const login = fake(first,rows,2);
   const repeat = fake(login,rows,3);
-  const expected = new Set(targets.map(n=>loginText_(n,100,cfg.botters)));
+  const expected = new Set(targets.map(n=>loginText_(n,100,cfg.botters)+'\nObserved offline for: ~0h 1m'));
   if (repeat.queue.length!==expected.size || !repeat.queue.every(a=>expected.delete(a.text)) || expected.size)
     throw Error('Login alert test failed');
   console.log('Verified exact login text and duplicate suppression for '+targets.length+' tracked entries. No messages sent.');

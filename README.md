@@ -103,6 +103,8 @@ that observation if an entire session occurred between checks.
 The /hunted report shows the world feed level while online and the character
 profile level while offline. Failed lookups show the last known level or unknown.
 Login and logout alerts use the first and last levels observed online in that session.
+Login alerts include the time from the detected logout to the detected login.
+If monitoring began mid-break, "Observed offline for" covers only the tracked time.
 Run testHuntedReport to check without posting.
 
 Google Apps Script tags login, logout, death and level-up alerts with [HUNTED] or [BOTTERS]. It uses TibiaData rankings, dated GuildStats totals for reports, and level bounds when XP samples are missing. See [logout alerts](APPS-SCRIPT.md#logout-alerts).

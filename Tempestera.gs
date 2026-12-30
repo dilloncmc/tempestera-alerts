@@ -1248,7 +1248,7 @@ footer{margin-top:25px;font-size:13px;color:#91a5bf}
 <input type="search" id="q" aria-label="Search players" placeholder="Name or vocation">
 <select id="sort" aria-label="Sort players"><option>Online first</option><option>Level</option><option>Name</option></select></nav>
 <div id="count" class="muted"></div><div id="rows"></div>
-<footer>List labels are user-defined. They do not establish rule violations. Open a player for XP, session history and profile links. Times are approximate. The monitor checks every five minutes.</footer></main>
+</main>
 <script>
 const el=id=>document.getElementById(id);
 let snapshot,mode='All',busy=false;

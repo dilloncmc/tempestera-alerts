@@ -1,5 +1,9 @@
 # Tempestera alerts
 
+For five-minute monitoring with your PC off, use the [Google Apps Script setup](APPS-SCRIPT.md). Keep the Apps Script project private. Run only one monitor for each bot token.
+
+## Local Python option
+
 A Python 3.11+ watcher for [Tempestera](https://api.tibiadata.com/v4/world/Tempestera).
 Uses only the standard library. No Tibia credentials or game client access.
 
@@ -35,62 +39,31 @@ working folder. Run **python -m unittest** for offline tests.
 On Windows, double-click **Start.cmd** to run setup on first launch and
 start monitoring. Use the same shortcut to start it again after a reboot.
 
-## GitHub-hosted monitoring
+## Google Apps Script
 
-Leave your PC off. In **Settings → Secrets and variables → Actions**, use
-**New repository secret** for each of the following. Never commit these values
-or enter them in workflow inputs, issues or run logs.
-
-| Repository secret | Value |
-| --- | --- |
-| TELEGRAM_BOT_TOKEN | Token from @BotFather |
-| TELEGRAM_CHAT_ID | Negative numeric ID of your Telegram group |
-| WATCHLIST | Character names separated by commas or newlines |
-
-You can use the local setup command above to identify the group ID. Stop the
-local copy when using Actions to avoid duplicate alerts. Update the WATCHLIST
-secret to change names. Keep write access limited to trusted collaborators.
-
-Open **Actions → Tempestera alerts → Run workflow** on main. Without all
-three secrets, manual runs test the live feed and scheduled checks stay
-paused. With all secrets present, runs can send real alerts. The first
-snapshot is silent. GitHub schedules checks every five minutes and may delay
-or drop runs. Inactive public repos can have schedules disabled after 60 days.
-See [GitHub scheduling notes](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
-
-Only encrypted state is cached. Runner jobs use the system Python cryptography
-package on Ubuntu 24.04. Cache eviction, a new token or a changed group starts
-a fresh baseline and discards queued messages. Missed checks, cache failures
-or interrupted runs may delay, miss or repeat an alert.
+Use Project Settings → Script Properties to edit WATCHLIST. Use commas
+between character names or [] to leave monitoring idle. Do not enter a real
+token, group ID or character list in a source file. GitHub Actions secrets
+do not sync to Google. Keep the legacy Actions monitor disabled while using
+Apps Script so it cannot consume the same Telegram commands.
 
 ### Hunted report
 
-In the configured Telegram group, send **/hunted** or **/hunted@YourBotUsername**.
-Any member can request the full list. Only use a group where everyone should
-see it. The next hosted check combines requests into one report and ignores
-commands older than an hour. Use a dedicated bot without a webhook or another
-getUpdates consumer. Local Start.cmd only sends login and level alerts.
+Send **/hunted** or **/hunted@YourBotUsername** in the configured group.
+The next successful check combines requests into one report. Every group
+member can request it. To send a report immediately from the script editor,
+run **sendHunted**. Use a dedicated Telegram bot without a webhook.
 
-Alternatively select **Actions → Tempestera alerts → Run workflow**, check
-**Send the hunted login report** and run on main. Both paths send to the
-same group. The shared workflow serializes checks and reports.
-
-Reports include online status on Tempestera, observed time online, latest
-known login, and up to ten observed offline-to-online transitions per name
-in UTC. Already online at startup counts as first seen, not as a new login.
-Short gaps can go undetected. The encrypted cache holds this history, so
-eviction, credential changes or removing a name can erase it.
-
-Reports request character data by name from TibiaData. If a record is
-unavailable, the bot falls back to an observed login or shows unknown.
-It stops extra lookups after three failures or about a minute, and still
-lists every tracked name. Activity and reports are never printed to run logs.
+The report includes current status, approximate time online, last known login
+and up to ten observed login transitions in UTC. An already-online player
+at startup does not trigger an alert. Short sessions between polls can be
+missed. The local Python launcher only sends login and level alerts.
 
 ### Weekly and monthly experience
 
-Both hosted reports show net XP for the last **7 and 30 days** per player.
+The group report shows net XP for the last **7 and 30 days** per player.
 The bot reads the [Tempestera experience rankings](https://api.tibiadata.com/v4/highscores/Tempestera/experience/all/1)
-once per UTC day, saving only watched totals in the encrypted cache. Net
+once per UTC day, saving only watched totals in private Script Properties. Net
 gain includes losses. Rankings can lag gameplay. The first sample establishes
 a baseline. A shorter comparison is labeled with its actual duration.
 For example, after ten days a report could show the following.
@@ -100,4 +73,4 @@ For example, after ten days a report could show the following.
 Pending means the scan is incomplete. Unavailable means the player was
 absent from the daily rankings (currently limited to 1,000 players).
 The bot keeps 31 calendar dates, including today. Missing days are never
-treated as zero XP. Cache loss or removal from the watchlist resets history.
+treated as zero XP. Storage loss or removal from the watchlist resets history.

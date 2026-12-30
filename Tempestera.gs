@@ -14,10 +14,10 @@ function config_() {
   const store = PropertiesService.getScriptProperties();
   const token = (store.getProperty('TELEGRAM_BOT_TOKEN') || '').trim();
   const group = (store.getProperty('TELEGRAM_CHAT_ID') || '').trim();
-  const names = [...new Set((store.getProperty('WATCHLIST') || '').split(/[,\n]/).map(keyOf).filter(Boolean))];
+  const names = [...new Set((store.getProperty('WATCHLIST') || '').split(/[,\n]/).map(keyOf).filter(k => k && k !== '[]'))];
   if (!/^\d+:[a-zA-Z0-9_-]+$/.test(token) || !/^-\d+$/.test(group) ||
-      !names.length || names.length > 100 || names.some(n => n.length > 40))
-    throw Error('Check token, numeric group ID and watchlist (1 to 100 characters).');
+      names.length > 100 || names.some(n => n.length > 40))
+    throw Error('Check token, numeric group ID and watchlist (0 to 100 characters).');
   return {store, token, group, names};
 }
 
@@ -97,7 +97,7 @@ function advance_(old, names, data) {
 }
 
 function xpStep_(state) {
-  if (!state.page) return;
+  if (!state.page || !Object.keys(state.players).length) return;
   const h = fetch_(API+'highscores/Tempestera/experience/all/'+state.page).highscores;
   const info = h.highscore_page;
   if (h.world !== 'Tempestera' || h.category !== 'experience' || h.vocation !== 'all' ||
@@ -125,6 +125,7 @@ function gains_(p,s) {
 function report_(cfg,s) {
   const header = 'Tempestera • Hunted • '+utc(s.time)+' UTC';
   let text = header, failures = 0;
+  if (!Object.keys(s.players).length) text += '\nNo characters on the watchlist yet.';
   const deadline = Date.now()+45000;
   function send() { tg_(cfg,'sendMessage',{chat_id:cfg.group,text}); }
   for (const p of Object.values(s.players)) {
@@ -182,4 +183,65 @@ function run_(manual) {
     if (requested) report_(cfg,s);
     if (updates.length) save_(cfg.store,s);
   } finally { lock.releaseLock(); }
+}
+
+// Non-sending diagnostic. Does not read or change the live player history.
+function verifyTempestera() {
+  const world = fetch_(API+'world/Tempestera');
+  const sample = advance_({}, ['sample'], world);
+  xpStep_(sample);
+  const store = PropertiesService.getScriptProperties();
+  const key = 'probe_'+Utilities.getUuid();
+  try {
+    store.setProperty(key, 'ok');
+    if (store.getProperty(key) !== 'ok') throw Error('Storage check failed');
+  } finally { store.deleteProperty(key); }
+  console.log('World, XP rankings and private storage passed.');
+  if (!['TELEGRAM_BOT_TOKEN','TELEGRAM_CHAT_ID','WATCHLIST'].every(k => store.getProperty(k))) {
+    console.log('Telegram configuration incomplete. No messages sent.');
+    return;
+  }
+  const cfg = config_();
+  const me = tg_(cfg,'getMe',{});
+  const chat = tg_(cfg,'getChat',{chat_id:cfg.group});
+  if (!me.is_bot || !['group','supergroup'].includes(chat.type)) throw Error('Check group and bot.');
+  if (tg_(cfg,'getWebhookInfo',{}).url) throw Error('Webhook active. Use a dedicated bot.');
+  console.log('Bot identity, group access and polling configuration passed. No messages sent.');
+}
+
+function testMonitor() {
+  const prefix = 'test_' + Utilities.getUuid() + '_';
+  const props = PropertiesService.getScriptProperties();
+  const store = {
+    getProperty: k => props.getProperty(prefix + k),
+    setProperty: (k,v) => props.setProperty(prefix + k,v),
+    setProperties: o => Object.keys(o).forEach(k => props.setProperty(prefix + k,o[k])),
+    getProperties: () => {
+      const out = {};
+      props.getKeys().filter(k=>k.startsWith(prefix)).forEach(k=>out[k.slice(prefix.length)]=props.getProperty(k));
+      return out;
+    }
+  };
+  try {
+    const step = (prev,lv,n) => advance_(prev,['test knight'],{
+      information:{timestamp:new Date((40+n)*86400000).toISOString()},
+      world:{name:'Tempestera',status:'online',players_online:lv?1:0,
+        online_players:lv?[{name:'Test Knight',level:lv}]:[]}});
+    const base = step({},0,0);
+    const login = step(base,101,1);
+    const state = step(step(login,101,2),102,3);
+    if (state.queue.length!==2 || state.queue[0].text!=='"Test Knight" has just logged in!' ||
+        state.queue[1].text!=='"Test Knight" has just reached level 102!' || state.players['test knight'].times.length!==1)
+      throw Error('Alert detection failed');
+    state.players['test knight'].xp={13:100,36:200,43:500};
+    state.sample='x'.repeat(10000);
+    save_(store,base); save_(store,state);
+    const restored=load_(store);
+    if (restored.sample.length!==10000 || restored.queue.length!==2 ||
+        gains_(restored.players['test knight'],restored)!=='7d XP: +300 • 30d XP: +400') throw Error('History failed');
+    console.log('Login, duplicate suppression, level, XP and multi-part storage passed.');
+  } finally {
+    props.getKeys().filter(k=>k.startsWith(prefix)).forEach(k=>props.deleteProperty(k));
+  }
+  verifyTempestera();
 }

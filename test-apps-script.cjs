@@ -58,3 +58,13 @@ test('large private snapshots survive a failed write',()=>{
   assert.throws(()=>api.save_(store,{}));
   assert.equal(api.load_(store).names,sample.names);
 });
+
+test('empty configuration reports no names, with no fake players',()=>{
+  const f=fixture();
+  f.store.setProperty('WATCHLIST','[]');
+  f.run(50);
+  assert.equal(f.sent.length,0);
+  f.api.sendHunted();
+  assert.match(f.sent[0].text,/No characters on the watchlist yet/);
+  assert.equal(Object.keys(f.api.load_(f.store).players).length,0);
+});

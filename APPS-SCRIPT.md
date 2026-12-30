@@ -8,7 +8,7 @@ editor access can read its properties, including your token and watchlist.
    Tempestera.gs into the editor. Save it. No web app deployment is needed.
 2. Under Project Settings → Script properties, enter TELEGRAM_BOT_TOKEN,
    TELEGRAM_CHAT_ID (negative group ID) and WATCHLIST (comma-separated or
-   one name per line, up to 100 characters tracked). Do not put values in code.
+   one name per line, up to 100 characters tracked). Use [] for an empty list. Do not put values in code.
 3. Use a dedicated Telegram bot with group posting permission and no webhook.
    Stop other pollers for that token, including the old Actions monitor.
    History starts fresh and the first snapshot is silent.
@@ -39,3 +39,8 @@ frequency or increase the trigger interval. Quotas can change.
 https://developers.google.com/apps-script/guides/services/quotas
 
 Run node --test test-apps-script.cjs to test with mocked services locally.
+
+Run testMonitor in Apps Script to test simulated transitions and temporary
+storage, then check live TibiaData and Telegram access. It sends no messages.
+On the Triggers page, verify there is one time-based checkTempestera trigger.
+Check Executions for a completed time-driven run before retiring an old host.

@@ -114,6 +114,26 @@ TibiaData publishes XP in cached rankings, not at the precise login or
 logout time. The bot looks for the same character at both ends. If the
 last ranking is delayed, it can edit the original message as fresher data
 arrives. It stops checking after two hours or at the next detected login.
-Missing or unusable samples are marked unavailable. Characters outside
-the ranked list still get duration alerts. Run testLogoutAlerts in the
-editor for a non-sending format and live ranking check.
+If rankings are missing, the first and last observed levels give a possible
+net XP range. An unchanged level allows gains or losses within that level.
+Without both levels the amount is unavailable. Run testLogoutAlerts for a
+non-sending format and ranking check.
+
+## Login tags and XP sources
+
+Login alerts start with [HUNTED] for WATCHLIST and synced guild members.
+An explicit BOTTERS entry takes priority. Overlaps generate one alert.
+
+The Apps Script /hunted report compares cumulative XP from TibiaData or
+[GuildStats](https://guildstats.eu/info). It chooses the longest available
+pair within each window, preferring TibiaData on ties. GuildStats figures
+carry their end date. Daily data cannot establish an individual session's
+XP. No source is combined with a different source at the opposite endpoint.
+
+The bot checks one public GuildStats profile per run in a daily cycle
+starting at 23 UTC. It validates the character, world, level and update
+time. Challenges and rate limits pause requests for 24 hours. Run
+auditXpSources to check remaining profiles and log aggregate counts
+without sending messages. With no usable XP pair the report uses
+[Tibia level thresholds](https://www.tibia.com/library/?subtopic=experiencetable)
+to bound net changes. Short histories are labeled while samples accumulate.

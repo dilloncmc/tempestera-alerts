@@ -59,7 +59,8 @@ function config_(refresh = false) {
   if (!/^\d+:[a-zA-Z0-9_-]+$/.test(token) || !/^-\d+$/.test(group) ||
       names.length > 100 || names.some(n => n.length > 40))
     throw Error('Check token, numeric group ID and watchlist (0 to 100 characters).');
-  return {store, token, group, names, labels, guild, members};
+  const botters = new Set(lists[1].split(/[,\n]/).map(keyOf).filter(Boolean));
+  return {store, token, group, names, labels, guild, members, botters};
 }
 
 function fetch_(url, body) {
@@ -124,7 +125,11 @@ function guildChanges_(previous, cfg) {
   return changes;
 }
 
-function advance_(old, names, data) {
+function loginText_(name,botters) {
+  return (botters.has(keyOf(name))?'[BOTTERS] ':'[HUNTED] ')+'"'+name+'" has just logged in!';
+}
+
+function advance_(old, names, data, botters = new Set()) {
   const w = data.world, t = Date.parse(data.information.timestamp);
   if (w.name !== 'Tempestera' || w.status !== 'online' || !Number.isFinite(t) ||
       !Array.isArray(w.online_players) || w.players_online !== w.online_players.length)
@@ -142,10 +147,11 @@ function advance_(old, names, data) {
     const prev = old.players && Object.prototype.hasOwnProperty.call(old.players,k) ? old.players[k] : null;
     const p = online.get(k);
     const record = {name:p?.name || prev?.name || k, level:p?.level || null,
-      since:p ? prev?.since || t : null, times:prev?.times || [], xp:prev?.xp || {}};
+      since:p ? prev?.since || t : null, times:prev?.times || [], xp:prev?.xp || {},
+      levels:prev?.levels || {}, gs:prev?.gs || {}, gsCheck:prev?.gsCheck};
     if (prev && p && !prev.level) {
       record.times = [...record.times,t].slice(-10);
-      queue.push({key:k,text:'"'+p.name+'" has just logged in!'});
+      queue.push({key:k,text:loginText_(p.name,botters)});
     } else if (p && prev && p.level > prev.level) {
       queue.push({key:k,text:'"'+p.name+'" has just reached level '+p.level+'!'});
     }
@@ -197,7 +203,7 @@ function sessionTotals_(state, keys) {
 function logoutText_(session, total, final) {
   const minutes = Math.max(0, Math.round((session.end-session.start)/60000));
   const duration = minutes ? Math.floor(minutes/60)+'h '+minutes%60+'m' : 'under 1m';
-  let xp = 'unavailable';
+  let xp = levelRange_(session.startLevel,session.endLevel);
   if (session.base && total && total.when>session.base.when && total.when>=session.start) {
     const diff = total.value-session.base.value;
     xp = diff===0 && !final ? 'awaiting ranking update' :
@@ -219,7 +225,7 @@ function sessions_(s, old) {
         item.text = logoutText_(item.logout,item.logout.total,true);
         delete item.logout;
       }
-      p.session = prev?.session || {start:p.since,partial:!prev || !!prev.level};
+      p.session = prev?.session || {start:p.since,startLevel:p.level,partial:!prev || !!prev.level};
       if (!p.session.checked || (!p.session.base && now-p.session.start<15*60000)) keys.push(k);
     } else if (prev?.level) {
       p.lastExit = now;
@@ -237,7 +243,7 @@ function sessions_(s, old) {
           p.session.start-total.when<=2*3600000) p.session.base = total;
     }
     if (!p.level && prev?.level) {
-      const session = {...(prev.session || {start:prev.since,partial:true}),end:now,name:prev.name};
+      const session = {...(prev.session || {start:prev.since,partial:true}),end:now,endLevel:prev.level,name:prev.name};
       const final = !session.base || (total && total.when>=now);
       const text = logoutText_(session,total,final);
       const item = {key:k,text};
@@ -291,13 +297,96 @@ function xpStep_(state) {
     ? state.page+1 : 0;
 }
 
+function minXp_(l) {
+  return 100*((l-1)*(l-2)*(l-3)/6+l-1);
+}
+
+function signed_(x) {
+  return (x>=0?'+':'')+x.toLocaleString('en-US');
+}
+
+function levelRange_(a,b) {
+  if (!a || !b) return 'unavailable';
+  if (a===b) return '±'+(minXp_(a+1)-1-minXp_(a)).toLocaleString('en-US')+' (level bounds)';
+  return signed_(minXp_(b)-minXp_(a+1)+1)+' to '+signed_(minXp_(b+1)-1-minXp_(a))+' (level bounds)';
+}
+
+function parseGuildXp_(html,name,now) {
+  const title = html.match(/<title>([^<]+?) - [^<]+ \(Tempestera\) \| GuildStats\.eu<\/title>/i);
+  if (!title || keyOf(title[1])!==keyOf(name)) return null;
+  const text = html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ')
+    .replace(/<[^>]+>/g,' ').replace(/&nbsp;|\s+/g,' ').replace(/\s+/g,' ');
+  const m = text.match(/Compare character Level (\d+) [^()]{1,120}exp to level (\d+) \(([\d,]+) exp\)/);
+  const date = text.match(/Character Update: (\d{4}-\d\d-\d\d) (\d\d:\d\d) (CEST|CET)\b/);
+  if (!m || !date) return null;
+  const when = Date.parse(date[1]+'T'+date[2]+(date[3]==='CET'?'+01:00':'+02:00'));
+  const l = Number(m[1]), value = Number(m[3].replace(/,/g,''));
+  if (!Number.isFinite(when) || when>now || now-when>2*DAY || l<1 || Number(m[2])!==l+1 ||
+      !Number.isSafeInteger(value) || value<minXp_(l) || value>=minXp_(l+1)) return null;
+  return {day:Math.floor(when/DAY),value};
+}
+
+function guildXp_(s,keys,cycle) {
+  let found=0;
+  for (const k of keys) {
+    const p=s.players[k];
+    p.gsCheck=cycle;
+    try {
+      const r=UrlFetchApp.fetch('https://guildstats.eu/character/'+encodeURIComponent(p.name).replace(/%20/g,'+'),
+        {muteHttpExceptions:true,followRedirects:false});
+      const code=r.getResponseCode(), html=r.getContentText();
+      if ([403,429,503].includes(code) || /<title>Just a moment|cf-chl-mitigated/i.test(html)) {
+        s.gsPause=s.time+DAY;
+        console.warn('GuildStats access limited. Paused for 24 hours.');
+        break;
+      }
+      if (code!==200) continue;
+      const sample=parseGuildXp_(html,p.name,s.time);
+      if (sample) {
+        if (!p.gs) p.gs={};
+        p.gs[sample.day]=sample.value;
+        found++;
+      }
+    } catch (_) { console.warn('GuildStats profile unavailable'); }
+  }
+  return found;
+}
+
+function auditXpSources() {
+  const lock=LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const cfg=config_(), s=load_(cfg.store);
+    if (s.group!==cfg.group || !s.players) throw Error('Run checkTempestera first');
+    const keys=Object.keys(s.players), ranked=sessionTotals_(s,keys);
+    const cycle=Math.floor((s.time-23*3600000)/DAY);
+    if (!(s.gsPause>s.time)) guildXp_(s,keys.filter(k=>s.players[k].gsCheck!==cycle),cycle);
+    save_(cfg.store,s);
+    const covered=keys.filter(k=>Object.keys(s.players[k].gs || {}).some(d=>Number(d)>=s.day-1));
+    const extra=covered.filter(k=>!ranked.has(k)).length;
+    console.log('Players '+keys.length+', TibiaData '+ranked.size+', recent GuildStats '+covered.length+
+      ', additional '+extra+', level fallback '+(keys.length-ranked.size-extra)+'. No messages sent.');
+  } finally { lock.releaseLock(); }
+}
+
 function gains_(p,s) {
-  if (p.xp[s.day] == null) return 'XP 7d / 30d: '+(s.page ? 'pending' : 'unavailable');
   return [7,30].map(n=>{
-    const start = Math.min(...Object.keys(p.xp).map(Number).filter(d=>d>=s.day-n));
-    const span = s.day-start, diff = p.xp[s.day]-p.xp[start];
-    return n+'d XP: '+(!span ? 'collecting' : (diff>=0?'+':'')+diff.toLocaleString('en-US')+
-      (span<n?' ('+span+'d only)':''));
+    let best=null;
+    for (const [history,source] of [[p.xp,''],[p.gs,'GuildStats'],[p.levels,'levels']]) {
+      const days=Object.keys(history || {}).map(Number).filter(d=>d<=s.day);
+      const end=Math.max(...days);
+      if (end<s.day-(source==='GuildStats'?2:0)) continue;
+      const start=Math.min(...days.filter(d=>d>=end-n)), span=end-start;
+      if (!span) continue;
+      const range=source==='levels';
+      if (best && (range || best.span>=span)) continue;
+      const notes=[];
+      if (source && !range) notes.push(source+' through '+utc(end*DAY).slice(0,10));
+      if (span<n) notes.push(span+'d only');
+      const value=range?levelRange_(history[start],history[end]):signed_(history[end]-history[start]);
+      best={span,text:value+(notes.length?' ('+notes.join(', ')+')':'')};
+    }
+    return n+'d XP: '+(best?best.text:'collecting');
   }).join(' • ');
 }
 
@@ -317,6 +406,8 @@ function deathText_(name,d) {
 function readDeaths_(s,k,data,now) {
   const p = s.players[k], c = data.character;
   if (c.world!=='Tempestera' || keyOf(c.name)!==k) return false;
+  if (p.level==null && Number.isInteger(c.level) && c.level>0 && p.levels)
+    p.levels[s.day] = c.level;
   const last = Date.parse(c.last_login);
   if (Number.isFinite(last)) p.lastLogin = last;
   if (data.deaths != null && !Array.isArray(data.deaths)) return false;
@@ -397,15 +488,24 @@ function run_(manual) {
     old.roster = {guild, members:cfg.members};
     // Preserve transitions even if the separate world feed is down.
     if (changes.length) save_(cfg.store,old);
-    const s = advance_(old,cfg.names,fetch_(API+'world/Tempestera'));
+    const s = advance_(old,cfg.names,fetch_(API+'world/Tempestera'),cfg.botters);
     s.roster = old.roster;
     s.group = cfg.group;
     for (const k of cfg.names) if (!s.players[k].level) s.players[k].name = cfg.labels.get(k);
     for (const p of Object.values(s.players))
-      for (const d of Object.keys(p.xp)) if (Number(d)<s.day-30) delete p.xp[d];
+      for (const history of [p.xp,p.levels,p.gs])
+        for (const d of Object.keys(history)) if (Number(d)<s.day-32) delete history[d];
     sessions_(s,old);
     checkDeaths_(s,old);
     try { xpStep_(s); } catch (_) { console.warn('Will retry XP scan next run'); }
+    for (const p of Object.values(s.players)) if (p.level) p.levels[s.day] = p.level;
+    // Stagger daily reads after the evening GuildStats refresh.
+    const cycle = Math.floor((s.time-23*3600000)/DAY);
+    s.gsPause = old.gsPause || 0;
+    if (s.gsPause<=s.time) {
+      const due = Object.keys(s.players).filter(k=>s.players[k].gsCheck!==cycle);
+      if (due.length) guildXp_(s,due.slice(0,1),cycle);
+    }
     updateLogout_(cfg,s);
     save_(cfg.store,s);
     for (let i=0; i<10 && s.queue.length; i++) {
@@ -479,7 +579,7 @@ function testMonitor() {
     const base = step({},0,0);
     const login = step(base,101,1);
     const state = step(step(login,101,2),102,3);
-    if (state.queue.length!==2 || state.queue[0].text!=='"Test Knight" has just logged in!' ||
+    if (state.queue.length!==2 || state.queue[0].text!=='[HUNTED] "Test Knight" has just logged in!' ||
         state.queue[1].text!=='"Test Knight" has just reached level 102!' || state.players['test knight'].times.length!==1)
       throw Error('Alert detection failed');
     state.players['test knight'].xp={13:100,36:200,43:500};
@@ -501,12 +601,12 @@ function testTrackedLogins() {
   if (!targets.length) throw Error('No tracked players');
   const fake = (prev,rows,n) => advance_(prev,cfg.names,{
     information:{timestamp:new Date(n*60000).toISOString()},
-    world:{name:'Tempestera',status:'online',players_online:rows.length,online_players:rows}});
+    world:{name:'Tempestera',status:'online',players_online:rows.length,online_players:rows}},cfg.botters);
   const rows = targets.map(name=>({name,level:100}));
   const first = fake({},[],1);
   const login = fake(first,rows,2);
   const repeat = fake(login,rows,3);
-  const expected = new Set(targets.map(n=>'"'+n+'" has just logged in!'));
+  const expected = new Set(targets.map(n=>loginText_(n,cfg.botters)));
   if (repeat.queue.length!==expected.size || !repeat.queue.every(a=>expected.delete(a.text)) || expected.size)
     throw Error('Login alert test failed');
   console.log('Verified exact login text and duplicate suppression for '+targets.length+' tracked entries. No messages sent.');

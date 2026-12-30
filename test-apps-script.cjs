@@ -35,7 +35,7 @@ test('silent baseline, transient failures, session and login',()=>{
   f.run(50); assert.throws(()=>f.run(-1));assert.equal(f.retries(),4);
   f.run(50);f.run(51);f.run(0);f.run(52);f.run(52);
   assert.match(f.sent[1].text,/has just logged out!/);
-  assert.deepEqual(f.sent.filter((_,i)=>i!==1).map(x=>x.text),['"Test Knight" has just reached level 51!','"Test Knight" has just logged in!']);
+  assert.deepEqual(f.sent.filter((_,i)=>i!==1).map(x=>x.text),['"Test Knight" has just reached level 51!','[HUNTED] "Test Knight" has just logged in!']);
 });
 test('group commands stay scoped and are acknowledged once',()=>{
   const f=fixture();
@@ -108,7 +108,7 @@ test('guild membership follows the feed without changing manual lists',()=>{
   assert.equal(f.store.getProperty('BOTTERS'),'Test Archer');
   assert.deepEqual(f.sent.map(m=>m.text),['"New Mage" has joined Example!',
     '"Old Mage" has left Example!', '"test knight" has left Example!',
-    '"TEST ARCHER" has left Example!', '"Test Knight" has just logged in!']);
+    '"TEST ARCHER" has left Example!', '[HUNTED] "Test Knight" has just logged in!']);
 });
 
 test('guild-only joiners start silently and departed members lose pending alerts',()=>{
@@ -278,14 +278,14 @@ test('unranked or already online players get duration without invented XP',()=>{
   const f=sessionFixture();
   f.step(0,60,null);f.step(15,0,null);
   assert.match(f.sent[0].text,/0h 15m \(observed only\)/);
-  assert.match(f.sent[0].text,/XP: unavailable/);
+  assert.match(f.sent[0].text,/XP: ±.*level bounds/);
 });
 
 test('no XP from a later session is credited to an earlier logout',()=>{
   const f=sessionFixture();
   f.step(0,0);f.step(5,50,1000);f.step(10,0,1000,5);f.step(15,50,5000);
   f.step(30,50,6000);
-  assert.equal(f.edits.length,1);assert.match(f.edits[0].text,/unavailable/);
+  assert.equal(f.edits.length,1);assert.match(f.edits[0].text,/level bounds/);
 });
 
 test('ranking timeout never produces a zero XP claim',()=>{
@@ -293,5 +293,45 @@ test('ranking timeout never produces a zero XP claim',()=>{
   f.step(0,0);f.step(5,60,1000);
   f.api.UrlFetchApp.fetchAll=()=>{throw Error('timeout')};
   f.step(25,0);f.step(150,0);
-  assert.match(f.sent[1].text,/awaiting/);assert.match(f.edits[0].text,/unavailable/);
+  assert.match(f.sent[1].text,/awaiting/);assert.match(f.edits[0].text,/level bounds/);
+});
+
+test('manual and guild logins are hunted, explicit botter membership wins once',()=>{
+  const f=fixture();
+  f.store.setProperty('BOTTERS',' test KNIGHT,Archer');
+  f.api.guildNames_=()=>['Archer','Guild Member'];
+  f.store.setProperty('WATCHLIST','Test Knight,Manual');
+  const cfg=f.api.config_();
+  const step=(old,rows)=>f.api.advance_(old,cfg.names,{information:{timestamp:new Date().toISOString()},
+    world:{name:'Tempestera',status:'online',players_online:rows.length,online_players:rows}},cfg.botters);
+  const s=step(step({},[]),[...cfg.labels.values()].map(name=>({name,level:100})));
+  assert.deepEqual(Array.from(s.queue,x=>x.text.split(' ')[0]),['[BOTTERS]','[HUNTED]','[BOTTERS]','[HUNTED]']);
+});
+test('published XP must match date, player, world and level',()=>{
+  const api=fixture().api, now=Date.UTC(2026,11,30,18);
+  const html='<title>Sample - Druid (Tempestera) | GuildStats.eu</title>Compare character Level 466 35.3% 3,804,628 / 10,788,100 exp to level 467 (1,668,799,128 exp) Character Update: 2026-12-29 22:38 CET';
+  assert.equal(api.parseGuildXp_(html,'sample',now).value,1668799128);
+  for (const bad of ['Just a moment',html.replace('Sample','Other'),html.replace('Tempestera','Other'),
+    html.replace('1,668','1,100'),html.replace('12-29','12-22')])
+    assert.equal(api.parseGuildXp_(bad,'sample',now),null);
+});
+test('access challenge pauses requests and preserves prior data',()=>{
+  const api=fixture().api;
+  let calls=0;
+  api.UrlFetchApp.fetch=()=>{calls++;return {getResponseCode:()=>403,getContentText:()=>''}};
+  const s={time:100,players:{a:{name:'A',gs:{0:42}},b:{name:'B'}}};
+  api.guildXp_(s,['a','b'],0);
+  assert.equal(calls,1);assert.equal(s.gsPause,86400100);assert.equal(s.players.a.gs[0],42);
+});
+test('prefer observed XP pairs over ranges and label delayed GuildStats totals',()=>{
+  const api=fixture().api, p={xp:{23:100,30:350},gs:{0:200,23:300,30:400},levels:{0:100,23:101,30:102}};
+  assert.match(api.gains_(p,{day:30}),/7d XP: \+250 • 30d XP: \+200 \(GuildStats/);
+  p.xp={};p.gs={};
+  assert.match(api.gains_(p,{day:30}),/30d XP: \+495,101 to \+1,485,399 \(level bounds\)/);
+  assert.match(api.levelRange_(102,100),/-1,485,399 to -495,101/);
+});
+test('session level change gives bounds when rankings are missing',()=>{
+  const f=sessionFixture();
+  f.step(0,0);f.step(5,100);f.step(10,102);f.step(15,0);
+  assert.match(f.sent.at(-1).text,/\+495,101 to \+1,485,399/);
 });

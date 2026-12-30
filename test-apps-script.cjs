@@ -702,28 +702,33 @@ function soundFixture(){
   const elements={},plays=[],saved={};
   let cancelled=0;
   const context={document:{getElementById:id=>elements[id]??={setAttribute(){}},addEventListener(){}},
-    window:{speechSynthesis:{speak:u=>plays.push(u),cancel:()=>cancelled++},SpeechSynthesisUtterance:class {
-      constructor(text){this.text=text}
+    atob,window:{AudioContext:class {
+      state='running';destination={};
+      resume(){this.state='running';return Promise.resolve()}
+      suspend(){this.state='suspended';return Promise.resolve()}
+      decodeAudioData(bytes){return Promise.resolve(bytes)}
+      createBufferSource(){return {connect(out){this.out=out},start(){plays.push(this)},stop(){cancelled++}}}
     }},localStorage:{getItem:k=>saved[k],setItem:(k,v)=>saved[k]=v}};
   vm.runInNewContext(client,context);
   return {plays,toggle:elements.muteSound,saved,cancelled:()=>cancelled,
-    feed:(time,logins)=>context.noteLogins({time,logins}),done:()=>plays.at(-1).onend()};
+    feed:async(time,logins)=>{context.noteLogins({time,logins});await new Promise(setImmediate)},done:async()=>{plays.at(-1).onended();await new Promise(setImmediate)}};
 }
-test('voice alerts skip old logins and queue simultaneous events at full volume',()=>{
-  const f=soundFixture();f.feed(5,[5]);f.feed(10,[5]);assert.equal(f.plays.length,0);
-  f.feed(20,[5,20,20]);f.feed(20,[5,20,20]);f.feed(15,[15]);
-  assert.equal(f.plays.length,1);assert.equal(f.plays[0].volume,1);
-  assert.equal(f.plays[0].text,"Let's get it!");
-  f.done();f.done();assert.equal(f.plays.length,2);
+test('MP3 alerts skip old logins and queue simultaneous events at full volume',async()=>{
+  const f=soundFixture();await f.feed(5,[5]);await f.feed(10,[5]);assert.equal(f.plays.length,0);
+  await f.feed(20,[5,20,20]);await f.feed(20,[5,20,20]);await f.feed(15,[15]);
+  assert.equal(f.plays.length,1);assert.ok(f.plays[0].out);
+  assert.equal(require('node:crypto').createHash('sha256').update(Buffer.from(f.plays[0].buffer)).digest('hex'),
+    'ab09a525cbccb8903df3fa65d3ca0de3c17f99e396df5101255f40d00ee3f0ad');
+  await f.done();await f.done();assert.equal(f.plays.length,2);
 });
-test('one mute button cancels current and pending alerts and skips muted events',()=>{
-  const f=soundFixture();f.feed(5,[]);f.feed(10,[10,10]);
+test('one mute button cancels current and pending alerts and skips muted events',async()=>{
+  const f=soundFixture();await f.feed(5,[]);await f.feed(10,[10,10]);
   assert.equal(f.toggle.textContent,'Mute alerts');
-  f.toggle.onclick();f.done();f.feed(20,[20]);
+  f.toggle.onclick();await f.done();await f.feed(20,[20]);
   assert.equal(f.plays.length,1);assert.equal(f.cancelled(),1);
   assert.equal(f.saved['tempestera-muted'],'1');assert.equal(f.toggle.textContent,'Unmute alerts');
-  f.toggle.onclick();f.feed(30,[20]);assert.equal(f.plays.length,1);
-  f.feed(40,[40]);assert.equal(f.plays.length,2);assert.equal(f.toggle.textContent,'Mute alerts');
+  f.toggle.onclick();await f.feed(30,[20]);assert.equal(f.plays.length,1);
+  await f.feed(40,[40]);assert.equal(f.plays.length,2);assert.equal(f.toggle.textContent,'Mute alerts');
 });
 test('dashboard sound feed contains transition times without per-character histories',()=>{
   const f=fixture();f.run(0);f.run(60);f.run(60);

@@ -1,0 +1,41 @@
+# Running Tempestera on Google Apps Script
+
+This optional runtime needs no AWS resources, hosted database, GitHub
+runner, PC or public webhook. Keep the Google project private. Anyone with
+editor access can read its properties, including your token and watchlist.
+
+1. Create a standalone project at https://script.google.com and paste
+   Tempestera.gs into the editor. Save it. No web app deployment is needed.
+2. Under Project Settings → Script properties, enter TELEGRAM_BOT_TOKEN,
+   TELEGRAM_CHAT_ID (negative group ID) and WATCHLIST (comma-separated or
+   one name per line, up to 100 characters tracked). Do not put values in code.
+3. Use a dedicated Telegram bot with group posting permission and no webhook.
+   Stop other pollers for that token, including the old Actions monitor.
+   History starts fresh and the first snapshot is silent.
+4. Run checkTempestera once and authorize the script. Check Executions for
+   errors. Run install once for five-minute checks. Remove the checkTempestera
+   trigger under Triggers to pause. Do not run multiple projects.
+5. Send /hunted@YourBotUsername in the group. Any group member can request
+   the full report. To send one immediately, run sendHunted in the editor.
+   Both options send real messages when configured.
+
+The script stores two generations of state in Script Properties. Base64 is
+encoding, not encryption. Restrict project access. Old values can persist
+in unused property chunks. To clear all history, stop the trigger and
+remove all A and B numbered keys, Acount, Bcount and active. Leave the
+three configuration values intact.
+
+The bot scans one XP page per check, so 20 pages take about 100 minutes.
+XP is net change over 7 and 30 UTC days. Missing ranks and partial history
+are labeled. Login history contains ten observed transitions, and uptime
+is estimated. A missed response after Telegram accepts a message can
+cause a duplicate. Failed feed checks leave previous sessions intact.
+
+At five-minute intervals, 288 checks use about 576 routine fetches per day,
+plus rankings, report lookups, retries and sends. Consumer accounts allow
+20,000 URL fetches and 90 minutes of trigger runtime per day. Slow APIs or
+frequent reports can exhaust runtime first. If this happens, reduce report
+frequency or increase the trigger interval. Quotas can change.
+https://developers.google.com/apps-script/guides/services/quotas
+
+Run node --test test-apps-script.cjs to test with mocked services locally.

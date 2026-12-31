@@ -135,8 +135,13 @@ function playerTag_(key,botters,trashtalkers) {
   return botters.has(key)?'[BOTTERS] ':'[HUNTED] ';
 }
 
+function huntedSpy_(name,tag) {
+  return keyOf(name)==='zukhov' && tag==='[HUNTED] ' ? '[HUNTED SPY]' : '';
+}
 function loginText_(name,level,botters,trashtalkers) {
-  return playerTag_(keyOf(name),botters,trashtalkers)+'"'+name+'" has just logged in! (Level '+level+')';
+  const tag=playerTag_(keyOf(name),botters,trashtalkers);
+  const badge=huntedSpy_(name,tag);
+  return (badge ? badge+' ' : tag)+'"'+name+'" has just logged in! (Level '+level+')';
 }
 
 function advance_(old, names, data, botters = new Set(), trashtalkers = new Set()) {
@@ -929,6 +934,8 @@ function testTrackedLogins() {
   for (const p of Object.values(first.players)) p.offlineSince=first.time;
   const login = fake(first,rows,2);
   const repeat = fake(login,rows,3);
+  if (!loginText_('Zukhov',705,new Set(),new Set()).startsWith('[HUNTED SPY] "Zukhov" has just logged in!') ||
+      !loginText_('Other',100,new Set(),new Set()).startsWith('[HUNTED] ')) throw Error('Login tag mismatch');
   const expected = new Set(targets.map(n=>loginText_(n,100,cfg.botters,cfg.trashtalkers)+'\nObserved offline for: ~0h 1m\nLast session: not recorded yet'));
   if (repeat.queue.length!==expected.size || !repeat.queue.every(a=>expected.delete(a.text)) || expected.size)
     throw Error('Login alert test failed');
@@ -1114,7 +1121,7 @@ function linkedText_(body,players) {
   if (!players || !body.text) return body;
   let text='',from=0;
   const entities=[];
-  const re=/^(?:\[(?:HUNTED|BOTTERS|TRASHTALKER)\] )?"([^"\n]+)"|^([^\n]+?) — Level /gm;
+  const re=/^(?:\[(?:HUNTED(?: SPY)?|BOTTERS|TRASHTALKER)\] )?"([^"\n]+)"|^([^\n]+?) — Level /gm;
   let match;
   while ((match=re.exec(body.text))) {
     const name=match[1]||match[2],k=keyOf(name);
@@ -1197,6 +1204,7 @@ function dashboardData() {
   if (!s.players || s.group!==store.getProperty('TELEGRAM_CHAT_ID').trim()) throw Error('No current snapshot');
   const rows=Object.entries(s.players).map(([k,p])=>({
     name:p.name,level:reportLevel_(p),voc:p.voc||'—',world:p.world||'Tempestera',
+    badge:huntedSpy_(p.name,p.tag),
     list:p.tag==='[TRASHTALKER] '?'Trashtalker':p.tag==='[BOTTERS] '?'Botters':'Hunted',online:!!p.level,
     minutes:p.level?Math.max(0,Math.floor((s.time-p.since)/60000)):null,
     offline:p.level?'':offlineText_(p,s.time).trim(),
@@ -1393,7 +1401,7 @@ function draw(){
   for(const r of visible){
     const d=make('details'),line=make('summary'),detail=make('div','','detail');
     d.dataset.name=r.name;d.open=opened.has(r.name);
-    line.append(make('b',r.name),make('span',r.list,'badge '+(r.list==='Hunted'?'blue':r.list==='Trashtalker'?'amber':'pink')),
+    line.append(make('b',r.name),make('span',r.badge||r.list,'badge '+(r.list==='Hunted'?'blue':r.list==='Trashtalker'?'amber':'pink')),
       make('span','Lv. '+r.level+' · '+r.voc,'muted'),make('span',r.online?'● Online':r.world!=='Tempestera'?r.world:'Offline',r.online?'on':'muted'),
       make('span',r.online?Math.floor(r.minutes/60)+'h '+r.minutes%60+'m':(r.offline.split('\\n')[1]||'').split(': ').pop(),r.minutes>=360?'amber':'muted'));
     detail.append(make('div','Last login: '+r.login+'\\n'+(r.online?'Online since approximately '+new Date(snapshot.time-r.minutes*60000).toISOString().slice(0,16).replace('T',' ')+' UTC':r.offline)),

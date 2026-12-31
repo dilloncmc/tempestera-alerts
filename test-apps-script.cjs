@@ -788,3 +788,34 @@ test('/dashboard shares only the configured public URL in the monitored group',(
   add('/dashboard');f.run(0);
   assert.match(f.sent[1].text,/not configured/);
 });
+
+test('every poll checks all 49 profiles and alerts on the last player without rotating',()=>{
+  const f=fixture(),names=Array.from({length:49},(_,i)=>'Knight '+String.fromCharCode(65+Math.floor(i/26),65+i%26));
+  f.store.setProperty('WATCHLIST',names.join(','));
+  let calls=[],deaths=[];
+  f.api.UrlFetchApp.fetchAll=reqs=>reqs.map(req=>{
+    const name=decodeURIComponent(req.url.split('/').pop());
+    calls.push(name);
+    return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({
+      character:{character:{name,world:'Tempestera'},deaths:name===names[48]?deaths:[]}})};
+  });
+  f.run(0);
+  const state=f.api.load_(f.store);
+  state.deathCursor=48;
+  state.players[names[48].toLowerCase()].deathStart=Date.now()-60000;
+  f.api.save_(f.store,state);
+  deaths=[{time:new Date(Date.now()-1000).toISOString(),level:77,killers:[{name:'dragon'}]}];
+  f.run(0);
+  assert.equal(f.api.load_(f.store).checked,49);
+  assert.equal(f.sent.length,1);
+  assert.ok(f.sent[0].text.includes(names[48]+'" died at level 77'));
+  f.run(0);
+  assert.equal(f.sent.length,1);
+  assert.deepEqual(calls,[...names,...names,...names]);
+});
+test('larger rosters and departed guild members are fetched in the same run',()=>{
+  const f=fixture(),names=Array.from({length:51},(_,i)=>'player '+i),sizes=[];
+  f.api.UrlFetchApp.fetchAll=reqs=>{sizes.push(reqs.length);return []};
+  f.api.rosterProfiles_({names,labels:new Map(names.map(k=>[k,k]))},{roster:{members:['Former Member']}});
+  assert.deepEqual(sizes,[50,2]);
+});

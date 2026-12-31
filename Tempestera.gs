@@ -505,7 +505,6 @@ function checkDeaths_(s,old,feed) {
     p.deathSeen = (prev?.deathSeen || []).filter(t=>t>p.deathStart);
     p.lastLogin = prev?.lastLogin || null;
   }
-  s.deathCursor=feed.cursor;
   let ok=0;
   for (const k of keys) {
     const data=feed.profiles.get(k);
@@ -1001,14 +1000,16 @@ function testLogoutAlerts() {
 
 // Shared character feed for identity, vocation, last login, level and deaths.
 function rosterProfiles_(cfg,old) {
-  const keys=cfg.names, start=(old.deathCursor || 0)%Math.max(keys.length,1);
-  const batch=keys.slice(start).concat(keys.slice(0,start)).slice(0,48);
+  const keys=cfg.names.slice();
   const profiles=new Map();
+  // Keep up to four extra lookups for guild departures and renames.
   for (const n of old.roster?.members || []) {
     const k=keyOf(n);
-    if (!cfg.labels.has(k) && batch.length<52) batch.push(k);
+    if (!cfg.labels.has(k) && keys.length<cfg.names.length+4) keys.push(k);
   }
-  if (batch.length) try {
+  // Finish every batch in this run, even if an earlier batch fails.
+  for (let i=0;i<keys.length;i+=50) try {
+    const batch=keys.slice(i,i+50);
     const results=UrlFetchApp.fetchAll(batch.map(k=>({
       url:API+'character/'+encodeURIComponent(cfg.labels.get(k)||old.players?.[k]?.name||k),
       muteHttpExceptions:true,followRedirects:false
@@ -1022,7 +1023,7 @@ function rosterProfiles_(cfg,old) {
       } catch (_) {}
     });
   } catch (_) { console.warn('Character batch unavailable'); }
-  return {profiles,cursor:(start+Math.min(48,keys.length))%Math.max(keys.length,1)};
+  return {profiles};
 }
 
 function validName_(n) {

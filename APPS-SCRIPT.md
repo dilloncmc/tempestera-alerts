@@ -95,9 +95,9 @@ that the killer is unknown. A death timestamp is processed once per character.
 Earlier deaths are silent when tracking starts. A delayed record can arrive
 on a later check. Removing a character from all lists resets their history.
 
-Each five-minute run checks up to 48 profiles and rotates through larger lists.
-The bot also uses those results for last-login times. At 39 players that is
-11,232 profile requests per day, before world, guild, XP and Telegram calls.
+Each five-minute run requests every tracked profile in batches of up to 50.
+The bot also uses those results for last-login times. At 49 players that is
+14,112 profile requests per day, before world, guild, XP and Telegram calls.
 The execution log shows successful character checks without listing names.
 Run testDeathAlerts to exercise message formatting without sending a report.
 
@@ -220,7 +220,7 @@ include EK, RP, ED, MS, EM and base vocations. Long-session alerts fire at
 6, 8, 12 and 16 observed hours. After a gap only the latest crossed
 threshold is sent. A long session alone does not establish automation.
 
-The existing rotating character batch checks for world and name changes.
+The shared character feed checks for world and name changes.
 A rename requires former_names evidence. The old query must resolve to
 the new profile or the new guild roster must supply the replacement.
 Missing profiles alone never trigger a rename. Verified manual renames

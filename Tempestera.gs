@@ -1204,7 +1204,6 @@ function dashboardData() {
   if (!s.players || s.group!==store.getProperty('TELEGRAM_CHAT_ID').trim()) throw Error('No current snapshot');
   const rows=Object.entries(s.players).map(([k,p])=>({
     name:p.name,level:reportLevel_(p),voc:p.voc||'—',world:p.world||'Tempestera',
-    badge:huntedSpy_(p.name,p.tag),
     list:p.tag==='[TRASHTALKER] '?'Trashtalker':p.tag==='[BOTTERS] '?'Botters':'Hunted',online:!!p.level,
     minutes:p.level?Math.max(0,Math.floor((s.time-p.since)/60000)):null,
     offline:p.level?'':offlineText_(p,s.time).trim(),
@@ -1401,7 +1400,8 @@ function draw(){
   for(const r of visible){
     const d=make('details'),line=make('summary'),detail=make('div','','detail');
     d.dataset.name=r.name;d.open=opened.has(r.name);
-    line.append(make('b',r.name),make('span',r.badge||r.list,'badge '+(r.list==='Hunted'?'blue':r.list==='Trashtalker'?'amber':'pink')),
+    const badge=r.list==='Hunted' && r.name.trim().toLowerCase()==='zukhov'?'[HUNTED SPY]':r.list;
+    line.append(make('b',r.name),make('span',badge,'badge '+(r.list==='Hunted'?'blue':r.list==='Trashtalker'?'amber':'pink')),
       make('span','Lv. '+r.level+' · '+r.voc,'muted'),make('span',r.online?'● Online':r.world!=='Tempestera'?r.world:'Offline',r.online?'on':'muted'),
       make('span',r.online?Math.floor(r.minutes/60)+'h '+r.minutes%60+'m':(r.offline.split('\\n')[1]||'').split(': ').pop(),r.minutes>=360?'amber':'muted'));
     detail.append(make('div','Last login: '+r.login+'\\n'+(r.online?'Online since approximately '+new Date(snapshot.time-r.minutes*60000).toISOString().slice(0,16).replace('T',' ')+' UTC':r.offline)),
